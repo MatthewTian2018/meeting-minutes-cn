@@ -47,6 +47,14 @@ def files_under(directory: Path) -> set[str]:
     }
 
 
+def canonical_core_bytes(root: Path, relative: str) -> bytes:
+    """Expected packaged bytes: LF for text, byte-identical for binaries."""
+    data = (root / relative).read_bytes()
+    if relative == "LICENSE" or Path(relative).suffix.lower() in pkg.TEXT_SUFFIXES:
+        return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return data
+
+
 class ReleaseValidationTests(unittest.TestCase):
     def test_current_sources_validate_and_cli_check_succeeds(self) -> None:
         config, manifest = pkg.validate_release_sources(ROOT)
@@ -79,7 +87,10 @@ class ReleaseValidationTests(unittest.TestCase):
             self.assertEqual(set(result["artifacts"]), {"claude", "workbuddy", "codex-plugin"})
 
     def test_crlf_checkout_produces_identical_lf_packages(self) -> None:
-        crlf_skill = (ROOT / "SKILL.md").read_bytes().decode("utf-8").replace("\n", "\r\n")
+        lf_skill = (
+            (ROOT / "SKILL.md").read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        )
+        crlf_skill = lf_skill.decode("utf-8").replace("\n", "\r\n")
         frontmatter, body = pkg.parse_frontmatter(crlf_skill)
         self.assertEqual(frontmatter["name"], NAME)
         self.assertNotIn("\r", body)
@@ -339,7 +350,7 @@ class PackageBuildTests(unittest.TestCase):
         self.assertEqual(files_under(claude_dir), self.core)
         self.assertEqual(files_under(workbuddy_dir), self.core)
         for relative in self.core:
-            expected = (ROOT / relative).read_bytes()
+            expected = canonical_core_bytes(ROOT, relative)
             self.assertEqual((core_dir / relative).read_bytes(), expected, relative)
             self.assertEqual((claude_dir / relative).read_bytes(), expected, relative)
             if relative != "SKILL.md":
@@ -362,7 +373,7 @@ class PackageBuildTests(unittest.TestCase):
         for relative in self.core:
             self.assertEqual(
                 (plugin_dir / "skills" / NAME / relative).read_bytes(),
-                (ROOT / relative).read_bytes(),
+                canonical_core_bytes(ROOT, relative),
                 relative,
             )
 
@@ -404,7 +415,8 @@ class PackageBuildTests(unittest.TestCase):
             self.assertTrue(all(name.startswith(f"{NAME}/") for name in archive.namelist()))
             for relative in self.core:
                 self.assertEqual(
-                    archive.read(f"{NAME}/{relative}"), (ROOT / relative).read_bytes()
+                    archive.read(f"{NAME}/{relative}"),
+                    canonical_core_bytes(ROOT, relative),
                 )
         with zipfile.ZipFile(self.out / f"{NAME}-{self.version}-workbuddy.zip") as archive:
             self.assertEqual(set(archive.namelist()), expected_claude)
