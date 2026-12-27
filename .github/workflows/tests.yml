@@ -18,6 +18,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.10", "3.12"]
+        exclude:
+          # Public macOS arm64 runners can stay queued until GitHub cancels
+          # the job before it starts. Keep macOS coverage on an Intel runner
+          # for Python 3.10 and on Apple Silicon for Python 3.12.
+          - os: macos-latest
+            python: "3.10"
+        include:
+          - os: macos-26-intel
+            python: "3.10"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
