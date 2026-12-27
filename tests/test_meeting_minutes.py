@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+"""Regression tests for the meeting-minutes skill (stdlib unittest only)."""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import build_docx as b  # noqa: E402
+import validate_docx as v  # noqa: E402
+
+from docx import Document  # noqa: E402
+from docx.enum.text import WD_ALIGN_PARAGRAPH  # noqa: E402
+from docx.oxml.ns import qn  # noqa: E402
+from docx.shared import Pt, Twips  # noqa: E402
+
+SAMPLE_JSON = ROOT / "examples" / "fictional-meeting.json"
+
+
+def minimal_doc() -> dict:
+    return {
+        "schema_version": 1,
+        "title": "测试会议纪要",
+        "body": [
+            {"type": "paragraph", "text": "会议听取了工作汇报（测试注释）。"},
+            {"type": "h1", "text": "工作安排"},
+            {"type": "paragraph", "text": "会议同意按计划推进。"},
+        ],
+    }
+
+
+def write_json(path: Path, data: dict | str) -> Path:
+    if isinstance(data, str):
+        path.write_text(data, encoding="utf-8")
+    else:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+class InputValidationTests(unittest.TestCase):
+    def assertInvalid(self, data, fragment: str) -> None:
+        normalized, errors = b.normalize_document(data)
+        self.assertIsNone(normalized)
+        self.assertTrue(errors, "应当返回校验错误")
+        self.assertIn(fragment, "\n".join(errors))
+
+    def test_valid_minimal_normalizes(self) -> None:
+        normalized, errors = b.normalize_document(minimal_doc())
+        self.assertEqual(errors, [])
+        self.assertIsNotNone(normalized)
+        self.assertEqual(normalized["schema_version"], 1)
+
+    def test_unknown_fields_are_rejected(self) -> None:
+        data = minimal_doc()
+        data["unexpected"] = "x"
+        self.assertInvalid(data, "顶层存在未知字段")
+        data = minimal_doc()
+        data["body"][0]["extra"] = "x"
+        self.assertInvalid(data, "未知字段 extra")
+
+    def test_unsupported_schema_version(self) -> None:
+        data = minimal_doc()
+        data["schema_version"] = True
+        self.assertInvalid(data, "schema_version")
+        data["schema_version"] = 2
+        self.assertInvalid(data, "schema_version")
+
+    def test_duplicate_json_keys_are_rejected(self) -> None:
+        raw = '{"schema_version":1,"title":"甲","title":"乙","body":[{"type":"paragraph","text":"正文"},{"type":"h1","text":"标题"}]}'
+        with tempfile.TemporaryDirectory() as td:
+            path = write_json(Path(td) / "dup.json", raw)
+            with self.assertRaises(b.InputError) as ctx:
+                b.load_input(path)
+        self.assertIn("重复的 JSON 键", str(ctx.exception))
+
+    def test_handwritten_heading_and_attachment_numbers_are_rejected(self) -> None:
+        for prefix in ("一、", "（一）", "1.", "（1）", "①"):
+            with self.subTest(prefix=prefix):
+                data = minimal_doc()
+                data["body"][1]["text"] = prefix + "工作安排"
+                self.assertInvalid(data, "不要手写编号")
+        data = minimal_doc()
+        data["body"].append({"type": "attachments", "items": ["1.附件名称"]})
+        self.assertInvalid(data, "附件名称不要手写编号")
+
+    def test_heading_hierarchy_rules(self) -> None:
+        data = minimal_doc()
+        data["body"].insert(0, {"type": "h2", "text": "无一级标题的二级标题"})
+        self.assertInvalid(data, "不能跳级")
+        data = minimal_doc()
+        data["body"] = [
+            {"type": "h1", "text": "一级"},
+            {"type": "h3", "text": "跳过二级"},
+            {"type": "paragraph", "text": "正文。"},
+        ]
+        self.assertInvalid(data, "不能跳级")
+        data = minimal_doc()
+        data["body"] = [{"type": "paragraph", "text": "只有正文。"}]
+        self.assertInvalid(data, "至少需要一个一级标题")
+
+    def test_at_least_one_plain_paragraph(self) -> None:
+        data = minimal_doc()
+        data["body"] = [item for item in data["body"] if item["type"] != "paragraph"]
+        self.assertInvalid(data, "至少需要一个普通段落")
+
+    def test_placeholders_and_control_characters(self) -> None:
+        data = minimal_doc()
+        data["body"][0]["text"] = "请于【待补充】后反馈。"
+        self.assertInvalid(data, "未处理占位内容")
+        data = minimal_doc()
+        data["body"][0]["text"] = "会议\t要求。"
+        self.assertInvalid(data, "控制字符")
+
+    def test_attachment_and_signature_order(self) -> None:
+        data = minimal_doc()
+        data["body"].extend(
+            [
+                {"type": "attachments", "items": ["附件一"]},
+                {"type": "paragraph", "text": "附件说明后面不应再有正文。"},
+            ]
+        )
+        self.assertInvalid(data, "其后只能有 signature")
+        data = minimal_doc()
+        data["body"].extend(
+            [
+                {"type": "signature", "issuer": "测试单位", "date": "2026年12月25日"},
+                {"type": "paragraph", "text": "落款之后的内容。"},
+            ]
+        )
+        self.assertInvalid(data, "必须是最后一个块")
+
+    def test_signature_date_validation(self) -> None:
+        data = minimal_doc()
+        data["body"].append({"type": "signature", "issuer": "测试单位", "date": "2026年2月30日"})
+        self.assertInvalid(data, "不是有效的日历日期")
+        data = minimal_doc()
+        data["body"].append({"type": "signature", "issuer": "测试单位", "date": "2026-12-25"})
+        self.assertInvalid(data, "成文日期须为")
+
+    def test_table_shape_and_alignment_validation(self) -> None:
+        data = minimal_doc()
+        data["body"].append(
+            {
+                "type": "table",
+                "title": "任务表",
+                "columns": ["序号", "事项"],
+                "alignments": ["center", "left"],
+                "rows": [["1"]],
+            }
+        )
+        self.assertInvalid(data, "单元格数量")
+        data = minimal_doc()
+        data["body"].append(
+            {
+                "type": "table",
+                "title": "任务表",
+                "columns": ["序号", "事项"],
+                "alignments": ["middle", "left"],
+                "rows": [["1", "内容"]],
+            }
+        )
+        self.assertInvalid(data, "left、center、right")
+        data = minimal_doc()
+        data["body"].append(
+            {
+                "type": "table",
+                "title": "任务表",
+                "columns": ["序号", "事项"],
+                "rows": [["1", "内容"], ["2", "内容"]],
+            }
+        )
+        normalized, errors = b.normalize_document(data)
+        self.assertEqual(errors, [])
+        assert normalized is not None
+        # Omitted alignments are defaulted to left by the builder. Validator
+        # comparison must use the same default.
+        self.assertNotIn("alignments", normalized["body"][-1])
+
+
+class NumberingAndFormatTests(unittest.TestCase):
+    def test_heading_numbering_resets_on_higher_level(self) -> None:
+        data = minimal_doc()
+        data["body"] = [
+            {"type": "h1", "text": "总体"},
+            {"type": "h2", "text": "分项"},
+            {"type": "h3", "text": "要点"},
+            {"type": "h4", "text": "细目"},
+            {"type": "h5", "text": "子项"},
+            {"type": "paragraph", "text": "正文。"},
+            {"type": "h1", "text": "下一步"},
+            {"type": "h2", "text": "落实"},
+        ]
+        normalized, errors = b.normalize_document(data)
+        self.assertEqual(errors, [])
+        assert normalized is not None
+        headings = [
+            (item["role"], item["text"])
+            for item in b.number_body_blocks(normalized["body"])
+            if item["kind"] == "paragraph" and item["role"].startswith("h")
+        ]
+        self.assertEqual(
+            headings,
+            [
+                ("h1", "一、总体"),
+                ("h2", "（一）分项"),
+                ("h3", "1.要点"),
+                ("h4", "（1）细目"),
+                ("h5", "①子项"),
+                ("h1", "二、下一步"),
+                ("h2", "（一）落实"),
+            ],
+        )
+
+    def test_h3_with_nested_h1_does_not_continue_old_number(self) -> None:
+        data = minimal_doc()
+        data["body"] = [
+            {"type": "h1", "text": "总则"},
+            {"type": "h2", "text": "甲"},
+            {"type": "h3", "text": "子项"},
+            {"type": "h1", "text": "附则"},
+            {"type": "h2", "text": "乙"},
+            {"type": "h3", "text": "子项"},
+            {"type": "paragraph", "text": "正文。"},
+        ]
+        normalized, errors = b.normalize_document(data)
+        self.assertEqual(errors, [])
+        assert normalized is not None
+        texts = [item["text"] for item in b.number_body_blocks(normalized["body"])]
+        self.assertEqual(
+            texts,
+            ["一、总则", "（一）甲", "1.子项", "二、附则", "（一）乙", "1.子项", "正文。"],
+        )
+
+    def test_comment_parentheses_use_kaiti_small_size_only_in_body(self) -> None:
+        data = minimal_doc()
+        data["body"][0]["text"] = "正文（中文注释）继续(ASCII note)。"
+        data["body"].insert(2, {"type": "h1", "text": "标题（不是注释）"})
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            source = write_json(td_path / "in.json", data)
+            out = td_path / "out.docx"
+            b.build_docx(source, out, skip_font_check=True)
+            doc = Document(str(out))
+            body = next(p for p in doc.paragraphs if p.style.name == b.STYLE_NAMES["paragraph"])
+            comments = [r for r in body.runs if r.font.name == b.FONT_KAI]
+            self.assertTrue(comments)
+            self.assertTrue(any("中文注释" in r.text for r in comments))
+            self.assertTrue(any("ASCII note" in r.text for r in comments))
+            for run in comments:
+                self.assertAlmostEqual(run.font.size.pt, b.COMMENT_SIZE_PT, places=2)
+            heading = next(p for p in doc.paragraphs if p.style.name == b.STYLE_NAMES["h1"])
+            self.assertTrue(all(r.font.name == b.FONT_HEITI for r in heading.runs))
+
+
+class BuildAndValidationTests(unittest.TestCase):
+    def test_sample_builds_validates_and_has_expected_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "minutes.docx"
+            b.build_docx(SAMPLE_JSON, out, skip_font_check=True)
+            result = v.validate_docx(out, input_path=SAMPLE_JSON)
+            self.assertTrue(result["ok"], "\n".join(result["errors"]))
+            self.assertEqual(result["summary"]["tables"], 1)
+            self.assertEqual(result["summary"]["attachments"], 2)
+            self.assertEqual(result["summary"]["signature_lines"], 2)
+
+            doc = Document(str(out))
+            self.assertEqual(len(doc.sections), 1)
+            section = doc.sections[0]
+            self.assertAlmostEqual(section.page_width.mm, 210, places=0)
+            self.assertAlmostEqual(section.page_height.mm, 297, places=0)
+            self.assertAlmostEqual(section.top_margin.mm, 37, places=0)
+            self.assertAlmostEqual(section.bottom_margin.mm, 37, places=0)
+            self.assertAlmostEqual(section.left_margin.mm, 28, places=0)
+            self.assertAlmostEqual(section.right_margin.mm, 28, places=0)
+            self.assertTrue(doc.settings.odd_and_even_pages_header_footer)
+
+            title = doc.paragraphs[0]
+            self.assertEqual(title.style.name, b.STYLE_NAMES["title"])
+            self.assertEqual(title.runs[0].font.name, b.FONT_TITLE)
+            self.assertAlmostEqual(title.runs[0].font.size.pt, 22)
+            self.assertEqual(title.paragraph_format.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+
+            heading3 = next(p for p in doc.paragraphs if p.style.name == b.STYLE_NAMES["h3"])
+            self.assertTrue(heading3.runs[0].bold)
+            self.assertTrue(heading3.text.startswith("1."))
+
+            table = doc.tables[0]
+            self.assertEqual(table.rows[0].cells[0].text, "序号")
+            self.assertIsNotNone(table.rows[0]._tr.trPr.find(qn("w:tblHeader")))
+            header_p = table.rows[0].cells[0].paragraphs[0]
+            self.assertEqual(header_p.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            self.assertTrue(header_p.runs[0].bold)
+            body_p = table.rows[1].cells[1].paragraphs[0]
+            self.assertEqual(body_p.alignment, WD_ALIGN_PARAGRAPH.LEFT)
+
+            odd_instr = " ".join(node.text or "" for node in section.footer.paragraphs[0]._p.iter(qn("w:instrText")))
+            even_instr = " ".join(node.text or "" for node in section.even_page_footer.paragraphs[0]._p.iter(qn("w:instrText")))
+            self.assertIn("PAGE", odd_instr)
+            self.assertIn("PAGE", even_instr)
+            self.assertNotEqual(section.footer.part.partname, section.even_page_footer.part.partname)
+
+            attachments = [p for p in doc.paragraphs if p.style.name in {b.STYLE_NAMES["attachments_first"], b.STYLE_NAMES["attachments_rest"]}]
+            self.assertEqual(attachments[0].text, "附件：1.2027年校园招聘宣讲活动周报模板")
+            self.assertEqual(attachments[1].text, "2.校园宣讲活动岗位口径清单")
+
+    def test_multiline_table_cells_and_default_alignment(self) -> None:
+        data = minimal_doc()
+        data["body"].append(
+            {
+                "type": "table",
+                "title": "清单",
+                "columns": ["编号", "事项"],
+                "rows": [["1", "第一行\n第二行"]],
+            }
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            source = write_json(td_path / "in.json", data)
+            out = td_path / "out.docx"
+            b.build_docx(source, out, skip_font_check=True)
+            result = v.validate_docx(out, input_path=source)
+            self.assertTrue(result["ok"], "\n".join(result["errors"]))
+            table = Document(str(out)).tables[0]
+            cell = table.rows[1].cells[1]
+            self.assertEqual([p.text for p in cell.paragraphs], ["第一行", "第二行"])
+            self.assertTrue(all(p.alignment == WD_ALIGN_PARAGRAPH.LEFT for p in cell.paragraphs))
+            self.assertEqual(table.rows[0].cells[0].paragraphs[0].alignment, WD_ALIGN_PARAGRAPH.CENTER)
+
+    def test_custom_line_spacing_round_trips(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "minutes.docx"
+            b.build_docx(SAMPLE_JSON, out, line_spacing_pt=30.0, skip_font_check=True)
+            ok = v.validate_docx(out, input_path=SAMPLE_JSON, line_spacing_pt=30.0)
+            self.assertTrue(ok["ok"], "\n".join(ok["errors"]))
+            mismatch = v.validate_docx(out, input_path=SAMPLE_JSON)
+            self.assertFalse(mismatch["ok"])
+            self.assertTrue(any("行距" in error for error in mismatch["errors"]))
+
+    def test_overwrite_guard_force_and_confirm_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            source = write_json(td_path / "in.json", minimal_doc())
+            out = td_path / "out.docx"
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                code = b.main(["--input", str(source), "--output", str(out)])
+            self.assertEqual(code, 3)
+            self.assertIn("未生成文件", stderr.getvalue())
+            self.assertFalse(out.exists())
+
+            b.build_docx(source, out, skip_font_check=True)
+            with self.assertRaises(b.BuildError) as ctx:
+                b.build_docx(source, out, skip_font_check=True)
+            self.assertIn("防误覆盖", str(ctx.exception))
+            b.build_docx(source, out, force=True, skip_font_check=True)
+            self.assertTrue(out.exists())
+
+    def test_invalid_line_spacing_and_missing_fonts_stop_build(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            source = write_json(td_path / "in.json", minimal_doc())
+            with self.assertRaises(b.BuildError) as ctx:
+                b.build_docx(source, td_path / "a.docx", line_spacing_pt=10, skip_font_check=True)
+            self.assertIn("行距", str(ctx.exception))
+            self.assertFalse((td_path / "a.docx").exists())
+            with mock.patch.object(b, "check_required_fonts", return_value=(["黑体"], None)):
+                with self.assertRaises(b.BuildError) as font_ctx:
+                    b.build_docx(source, td_path / "b.docx")
+            self.assertIn("缺少规范要求的字体", str(font_ctx.exception))
+            self.assertFalse((td_path / "b.docx").exists())
+
+    def test_font_check_note_does_not_block_when_detection_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            source = write_json(td_path / "in.json", minimal_doc())
+            out = td_path / "out.docx"
+            with mock.patch.object(b, "check_required_fonts", return_value=(None, "无法检测")):
+                summary = b.build_docx(source, out)
+            self.assertTrue(out.exists())
+            self.assertIn("无法检测", summary["font_note"])
+
+    def test_validator_rejects_font_size_and_bold_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            out = td_path / "base.docx"
+            b.build_docx(SAMPLE_JSON, out, skip_font_check=True)
+
+            def mutate(name: str):
+                path = td_path / f"{name}.docx"
+                doc = Document(str(out))
+                body = next(p for p in doc.paragraphs if p.style.name == b.STYLE_NAMES["paragraph"])
+                if name == "font":
+                    body.runs[0].font.name = "宋体"
+                elif name == "size":
+                    body.runs[0].font.size = Pt(14)
+                elif name == "bold":
+                    body.runs[0].bold = True
+                doc.save(str(path))
+                return v.validate_docx(path, input_path=SAMPLE_JSON)
+
+            for name in ("font", "size", "bold"):
+                with self.subTest(name=name):
+                    result = mutate(name)
+                    self.assertFalse(result["ok"])
+                    self.assertTrue(result["errors"])
+
+    def test_validator_rejects_indent_and_spacing_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            out = td_path / "base.docx"
+            b.build_docx(SAMPLE_JSON, out, skip_font_check=True)
+
+            indent_path = td_path / "indent.docx"
+            doc = Document(str(out))
+            body = next(p for p in doc.paragraphs if p.style.name == b.STYLE_NAMES["paragraph"])
+            body._p.pPr.ind.set(qn("w:firstLineChars"), "100")
+            doc.save(str(indent_path))
+            result = v.validate_docx(indent_path, input_path=SAMPLE_JSON)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("首行缩进" in e for e in result["errors"]))
+
+            spacing_path = td_path / "spacing.docx"
+            doc = Document(str(out))
+            body = next(p for p in doc.paragraphs if p.style.name == b.STYLE_NAMES["paragraph"])
+            body.paragraph_format.line_spacing = 1.5
+            doc.save(str(spacing_path))
+            result = v.validate_docx(spacing_path, input_path=SAMPLE_JSON)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("行距" in e for e in result["errors"]))
+
+    def test_validator_rejects_table_header_and_caption_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            out = td_path / "base.docx"
+            b.build_docx(SAMPLE_JSON, out, skip_font_check=True)
+
+            path = td_path / "no-repeat.docx"
+            doc = Document(str(out))
+            trPr = doc.tables[0].rows[0]._tr.trPr
+            header = trPr.find(qn("w:tblHeader"))
+            trPr.remove(header)
+            doc.save(str(path))
+            result = v.validate_docx(path, input_path=SAMPLE_JSON)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("跨页重复" in e for e in result["errors"]))
+
+            path = td_path / "header-left.docx"
+            doc = Document(str(out))
+            doc.tables[0].rows[0].cells[0].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.LEFT
+            doc.save(str(path))
+            result = v.validate_docx(path, input_path=SAMPLE_JSON)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("对齐方式" in e for e in result["errors"]))
+
+            path = td_path / "caption.docx"
+            doc = Document(str(out))
+            caption = next(p for p in doc.paragraphs if p.style.name == b.STYLE_NAMES["table_caption"])
+            caption.runs[0].text = "被改动的表题"
+            doc.save(str(path))
+            result = v.validate_docx(path, input_path=SAMPLE_JSON)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("不一致" in e for e in result["errors"]))
+
+    def test_table_borders_and_layout_are_explicit_and_validated(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            out = td_path / "base.docx"
+            b.build_docx(SAMPLE_JSON, out, skip_font_check=True)
+
+            doc = Document(str(out))
+            tblPr = doc.tables[0]._tbl.tblPr
+            self.assertIsNotNone(tblPr.find(qn("w:tblBorders")))
+            self.assertEqual(len(tblPr.findall(qn("w:tblLayout"))), 1)
+            # tblBorders must precede tblLayout in schema order.
+            children = [child.tag.rsplit("}", 1)[-1] for child in tblPr]
+            self.assertLess(children.index("tblBorders"), children.index("tblLayout"))
+            for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+                edge = tblPr.find(qn("w:tblBorders")).find(qn(f"w:{side}"))
+                self.assertIsNotNone(edge)
+                self.assertEqual(edge.get(qn("w:val")), "single")
+            result = v.validate_docx(out, input_path=SAMPLE_JSON)
+            self.assertTrue(result["ok"], "\n".join(result["errors"]))
+
+            path = td_path / "no-borders.docx"
+            doc = Document(str(out))
+            tblPr = doc.tables[0]._tbl.tblPr
+            tblPr.remove(tblPr.find(qn("w:tblBorders")))
+            doc.save(str(path))
+            result = v.validate_docx(path)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("缺少显式表格边框" in e for e in result["errors"]))
+
+            path = td_path / "broken-edge.docx"
+            doc = Document(str(out))
+            edge = doc.tables[0]._tbl.tblPr.find(qn("w:tblBorders")).find(qn("w:insideV"))
+            edge.set(qn("w:val"), "nil")
+            doc.save(str(path))
+            result = v.validate_docx(path)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("insideV" in e and "single" in e for e in result["errors"]))
+
+            path = td_path / "grid-width.docx"
+            doc = Document(str(out))
+            first_grid = doc.tables[0]._tbl.tblGrid.findall(qn("w:gridCol"))[0]
+            first_grid.set(qn("w:w"), str(int(first_grid.get(qn("w:w"))) + 10))
+            doc.save(str(path))
+            result = v.validate_docx(path)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("列宽之和" in e for e in result["errors"]))
+
+            path = td_path / "cell-width.docx"
+            doc = Document(str(out))
+            doc.tables[0].rows[1].cells[1].width = Twips(1234)
+            doc.save(str(path))
+            result = v.validate_docx(path)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("列宽与表格网格不一致" in e for e in result["errors"]))
+
+    def test_validator_rejects_footer_and_body_text_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            out = td_path / "base.docx"
+            b.build_docx(SAMPLE_JSON, out, skip_font_check=True)
+
+            path = td_path / "footer.docx"
+            doc = Document(str(out))
+            even = doc.sections[0].even_page_footer.paragraphs[0]
+            even.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            doc.save(str(path))
+            result = v.validate_docx(path, input_path=SAMPLE_JSON)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("对齐方式" in e for e in result["errors"]))
+
+            path = td_path / "text.docx"
+            doc = Document(str(out))
+            body = next(p for p in doc.paragraphs if p.style.name == b.STYLE_NAMES["paragraph"])
+            run = body.add_run("新增")
+            run.font.name = b.FONT_FANGSONG
+            run.font.size = Pt(b.BODY_SIZE_PT)
+            run._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), b.FONT_FANGSONG)
+            doc.save(str(path))
+            result = v.validate_docx(path, input_path=SAMPLE_JSON)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("文字与输入不一致" in e for e in result["errors"]))
+
+    def test_validator_works_without_input_json(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "base.docx"
+            b.build_docx(SAMPLE_JSON, out, skip_font_check=True)
+            result = v.validate_docx(out)
+            self.assertTrue(result["ok"], "\n".join(result["errors"]))
+            self.assertEqual(result["summary"]["tables"], 1)
+
+    def test_validator_reports_missing_file_and_bad_docx(self) -> None:
+        result = v.validate_docx("/tmp/definitely-not-a-real-minutes-file.docx")
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["errors"])
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad.docx"
+            bad.write_text("not a zip", encoding="utf-8")
+            result = v.validate_docx(bad)
+            self.assertFalse(result["ok"])
+            self.assertTrue(any("无法打开 DOCX" in e for e in result["errors"]))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
