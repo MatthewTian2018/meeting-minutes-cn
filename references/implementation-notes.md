@@ -32,6 +32,7 @@
 - `scripts/font_detection.py`：读取 OpenType/TrueType/TTC 的 name 表，优先 fontconfig，补充标准目录与 `--font-dir` 扫描；返回五款字体的发现状态、方法/路径和检测可用性，不做静默替换。
 - `scripts/check_fonts.py`：独立检查五款字体，供工作流在生成前调用；退出码 0 全在，1 缺字，2 无法检测，`--skip` 人工跳过。
 - `scripts/doctor.py`：只读检查 Python、`python-docx`、五款字体与渲染器线索，输出 A/B/C 分级；A/B 返回 2；不写文件、不联网、不上传。
+- `scripts/console.py`：所有命令行入口共用；在可重配置的 stdout/stderr 上主动切换为 UTF-8，避免 Windows 传统 cp1252 控制台因中文提示触发 `UnicodeEncodeError`，同时保留不可重配置流。
 - `scripts/package.py`：发布校验与候选包构建。校验 SKILL 元数据、版本/作者/许可、图标尺寸、文本个人路径和核心文件清单；生成 `dist/core/`、`dist/claude/`、`dist/workbuddy/`、`dist/chatgpt-plugin/`、三个确定性 ZIP 与 `release-manifest.json`。只负责本地构建，不执行上传、提交审核或 Release。
 - `packaging/release.json` 与 `packaging/assets/`：发布元数据与 48/128/256/512 px 图标的唯一配置来源；WorkBuddy 扩展字段仅由打包器注入其变体，不回写通用 `SKILL.md`。
 - `references/compatibility.md`：各平台产物、安装方式、官方依据、真实验证矩阵、字体/渲染边界和发布前待办；平台状态变化时先更新此文件与测试。

@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -63,7 +65,7 @@ class ReleaseValidationTests(unittest.TestCase):
         self.assertEqual(manifest["name"], NAME)
         self.assertEqual(manifest["version"], config["version"])
         self.assertIn("references/compatibility.md", pkg.CORE_FILES)
-        self.assertEqual(len(pkg.CORE_FILES), 20)
+        self.assertEqual(len(pkg.CORE_FILES), 21)
         self.assertIn(
             "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
             manifest["$schema"],
@@ -72,6 +74,21 @@ class ReleaseValidationTests(unittest.TestCase):
             manifest["extensions"]["com.openai"]["interface"]["capabilities"],
             ["Read", "Write"],
         )
+
+    def test_cli_output_works_with_legacy_windows_encoding(self) -> None:
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "cp1252"
+        env["PYTHONUTF8"] = "0"
+        completed = subprocess.run(
+            [sys.executable, str(SCRIPTS / "package.py"), "--check"],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            timeout=60,
+        )
+        stderr = completed.stderr.decode("utf-8", "replace")
+        self.assertEqual(completed.returncode, 0, stderr)
+        self.assertIn("发布元数据校验通过", completed.stdout.decode("utf-8"))
 
     def test_source_checkout_folder_name_is_not_hardcoded(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

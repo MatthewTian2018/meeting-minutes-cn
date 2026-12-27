@@ -25,6 +25,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from console import configure_console
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING_DIR = ROOT / "packaging"
 RELEASE_CONFIG = PACKAGING_DIR / "release.json"
@@ -53,6 +55,7 @@ CORE_FILES: tuple[str, ...] = (
     "scripts/validate_docx.py",
     "scripts/check_fonts.py",
     "scripts/font_detection.py",
+    "scripts/console.py",
     "scripts/doctor.py",
 )
 
@@ -570,6 +573,7 @@ def build_packages(
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_console()
     parser = argparse.ArgumentParser(
         description="校验发布元数据并生成 Claude / WorkBuddy / ChatGPT 插件候选包（不上传）。"
     )

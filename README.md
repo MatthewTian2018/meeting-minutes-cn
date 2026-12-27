@@ -177,11 +177,11 @@ Agent 会按 [SKILL.md](SKILL.md)：
 
 ## 当前验证记录
 
-- 单元测试：**56 项全部通过**（34 项核心测试 + 22 项发布包/元数据/安全/可复现性测试）；在 macOS 与 Python 3.12.14 运行，其中包含用 CRLF 模拟 Windows 检出并验证跨换行打包结果一致的回归测试。
+- 单元测试：**57 项全部通过**（34 项核心测试 + 23 项发布包/元数据/安全/可复现性测试）；在 macOS 与 Python 3.12.14 运行，其中包含用 CRLF 模拟 Windows 检出、验证跨换行打包结果一致，以及强制 cp1252 控制台编码运行打包 CLI 的回归测试。
 - 环境：macOS，Python 3.12.14 + `python-docx==1.2.0`；`doctor.py` 为 C 级；fontconfig 与无 fontconfig 直接扫描两条路径均验证；缺依赖解释器被正确判为 A 级。
 - 字体：本机已安装五款规范字体；示例构建与结构/版式校验通过。
-- 发布包：`package.py --check` 通过（20 个核心文件）；三端候选 ZIP、可检查目录与 `release-manifest.json` 已本地生成，ZIP CRC、元数据隔离、不可变哈希与重复构建均经测试。**仍只是候选包，未上传平台。**
-- CI：工作流覆盖 Ubuntu/macOS/Windows 与 Python 3.10/3.12，每次推送自动执行测试、元数据校验、候选包构建和产物上传，运行结果见仓库 Actions 页面。v1.1.0 首次推送暴露了 Windows CRLF 检出兼容问题，已通过规范化文本换行修复并加入回归测试；自动化结果不等同于真实 Windows 字体或 Word/WPS 渲染验收。
+- 发布包：`package.py --check` 通过（21 个核心文件）；三端候选 ZIP、可检查目录与 `release-manifest.json` 已本地生成，ZIP CRC、元数据隔离、不可变哈希与重复构建均经测试。**仍只是候选包，未上传平台。**
+- CI：工作流覆盖 Ubuntu/macOS/Windows 与 Python 3.10/3.12，每次推送自动执行测试、元数据校验、候选包构建和产物上传，运行结果见仓库 Actions 页面。v1.1.0 推送验证中暴露的 Windows CRLF 检出与 cp1252 控制台输出兼容问题，已通过规范化输入/产物换行和命令行输出 UTF-8 守卫修复，并加入回归测试；自动化结果不等同于真实 Windows 字体或 Word/WPS 渲染验收。
 - 渲染：v1.0.0 的完全虚构示例仅做了 macOS Quick Look **首页**目视检查（见 `examples/fictional-meeting-preview.png`），它不显示真实分页页脚；此前的 Word 自动导出尝试超时，**真实 Word/WPS 多页、表格跨页、附件/落款与奇偶页页码验收仍未完成**。
 - 平台：DSH 已识别旧版技能；WorkBuddy、Claude、ChatGPT/Codex 仅生成并校验了候选包，**尚未实机导入、未提交审核、未上架**。
 - 示例声明：“星海科技有限公司”等均为完全虚构，只作结构和流程演示。

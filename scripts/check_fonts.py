@@ -16,10 +16,12 @@ from __future__ import annotations
 import argparse
 import sys
 
+from console import configure_console
 from font_detection import REQUIRED_FONTS, inspect_required_fonts
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_console()
     parser = argparse.ArgumentParser(
         description="检查会议纪要 DOCX 需要的五款中文字体。"
     )

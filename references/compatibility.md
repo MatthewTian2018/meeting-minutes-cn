@@ -19,7 +19,7 @@
 | `meeting-minutes-cn-<版本>-codex-plugin.zip` | 通用 Plugin Directory 提交候选包 | `plugin.json` 使用 Agent Plugins schema 1.0.0，OpenAI 展示信息位于 `extensions.com.openai.interface` |
 | `release-manifest.json` | 三个 ZIP 的校验清单 | 记录文件名、ZIP 字节数、归档文件数和 SHA-256；不包含平台上架状态 |
 
-公共核心文件（20 个运行时文件）在各包中保持一致；`tests/`、`packaging/`、`scripts/package.py`、缓存、渲染检查目录和用户 `output/` 不进入发行包。ZIP 使用固定时间戳与文件权限，在同一 Python/zlib 环境中重复构建应得到相同的 SHA-256；不同运行库版本不承诺逐字节相同，跨环境以实际清单与测试为准；清单位于 `dist/release-manifest.json`。
+公共核心文件（21 个运行时文件）在各包中保持一致；`tests/`、`packaging/`、`scripts/package.py`、缓存、渲染检查目录和用户 `output/` 不进入发行包。ZIP 使用固定时间戳与文件权限，在同一 Python/zlib 环境中重复构建应得到相同的 SHA-256；不同运行库版本不承诺逐字节相同，跨环境以实际清单与测试为准；清单位于 `dist/release-manifest.json`。
 
 ## 二、本机构建与验证
 
@@ -76,7 +76,7 @@ python3 -m unittest discover -s tests -v
 | --- | --- | --- | --- | --- |
 | 识别/触发技能 | DSH v1.0.0 已在会话中识别；v1.1.0 刷新后复测 | 未实机验证 | 未实机验证 | 未导入；仅包结构兼容 |
 | 起草纪要、事实确认、JSON 输出 | 通过 | 文本流程不依赖操作系统 | 文本流程不依赖操作系统 | 只要模型可执行 SKILL 即可，不依赖本地字体 |
-| 生成 DOCX 与独立校验 | 56 项测试通过（34 项核心 + 22 项发布包，含示例构建/校验） | 自动化测试覆盖 pathlib 与 CRLF 检出后的打包一致性；未实机验证，运行结果以仓库 Actions 为准 | 自动化测试覆盖；未实机验证，运行结果以仓库 Actions 为准 | 取决于宿主 Python、`python-docx`、字体与本地执行能力 |
+| 生成 DOCX 与独立校验 | 57 项测试通过（34 项核心 + 23 项发布包，含示例构建/校验） | 自动化测试覆盖 pathlib、CRLF 检出后的打包一致性与 cp1252 控制台输出；未实机验证，运行结果以仓库 Actions 为准 | 自动化测试覆盖；未实机验证，运行结果以仓库 Actions 为准 | 取决于宿主 Python、`python-docx`、字体与本地执行能力 |
 | 五款字体检测 | 已用 fontconfig 和直接扫描字体文件两条路径验证 | 已实现 Windows 字体目录扫描与单元测试用例；未实机验证 | 已实现 Linux/fontconfig 与目录扫描；未实机验证 | 需以目标环境 `doctor.py` 为准 |
 | Word/WPS 渲染验收 | Quick Look 仅首页；真实 Word 多页/奇偶页码目视未完成 | 未实机验证 | 未实机验证 | 多数无渲染器或规范字体 |
 | 平台上传/上架 | 不适用 | 未导入、未提交 | 未导入、未提交 | WorkBuddy/Claude/ChatGPT 均为候选包 |

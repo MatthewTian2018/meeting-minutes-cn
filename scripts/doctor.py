@@ -23,6 +23,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from console import configure_console
 from font_detection import REQUIRED_FONTS, FontInspection, inspect_required_fonts
 
 
@@ -186,6 +187,7 @@ def run_doctor(extra_dirs: tuple[str, ...] = ()) -> tuple[int, list[Check], str]
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_console()
     parser = argparse.ArgumentParser(
         description="检查会议纪要技能在当前机器的能力等级（A 起草 / B 部分环节 / C 具备出件条件）。"
     )

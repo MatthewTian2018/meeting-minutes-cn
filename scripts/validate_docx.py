@@ -17,6 +17,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from console import configure_console
+
 try:
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -24,6 +26,7 @@ try:
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 except ModuleNotFoundError as exc:  # pragma: no cover - dependency guard
+    configure_console()
     raise SystemExit(
         "缺少 python-docx。请先安装 python-docx（建议 1.2.0 或兼容版本）后重试。"
     ) from exc
@@ -1088,6 +1091,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_console()
     args = _build_parser().parse_args(argv)
     result = validate_docx(
         args.docx,

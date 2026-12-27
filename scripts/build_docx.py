@@ -19,6 +19,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from console import configure_console
+
 try:
     from docx import Document
     from docx.enum.style import WD_STYLE_TYPE
@@ -28,6 +30,7 @@ try:
     from docx.oxml.ns import qn
     from docx.shared import Mm, Pt, Twips
 except ModuleNotFoundError as exc:  # pragma: no cover - dependency guard
+    configure_console()
     raise SystemExit(
         "缺少 python-docx。请先安装 python-docx（建议 1.2.0 或兼容版本）后重试。"
     ) from exc
@@ -1304,6 +1307,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_console()
     args = _build_parser().parse_args(argv)
     try:
         # Parse and validate first so JSON errors are reported even when the agent
