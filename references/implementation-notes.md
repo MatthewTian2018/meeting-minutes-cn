@@ -17,7 +17,7 @@
   - 常量：五款字体、页面尺寸/边距、固定行距与字号、角色到 Word 样式名映射等；
   - `normalize_document` / `load_input`：JSON 无重复键解析、字段白名单、块限制、编号防重复、附件/落款位置、占位符拒绝、NFC/空白规范化；
   - `create_document`：创建 A4 节、样式、页脚、按块写内容；`_apply_paragraph_format` 统一施加对齐/首行缩进/固定行距/段距；`_add_split_runs` 处理正文括号注释；`_add_table` 按内容比例分列、写显式边框、跨页重复表头、单元格多段；`_add_attachments` 和 `_add_signature` 处理正文末尾；
-  - `check_required_fonts`：fontconfig 可用时用隔离缓存检测五款字体，否则返回 `None` 并提示人工确认（不静默声称已安装）；
+  - `check_required_fonts`：调用共享的跨平台字体发现，可用时用 fontconfig 隔离缓存，否则扫描标准字体目录与 `--font-dir` 中的字体文件；检测不可用或缺失时阻断正式构建；
   - `build_docx`：输入校验、字体/行距/输出保护、临时文件生成后 `os.replace` 原子落位；
   - `main`：只把 `InputError` 映射为退出码 2、`BuildError` 映射为 4；提醒未确认返回 3。
 - `scripts/validate_docx.py`
@@ -29,8 +29,14 @@
   - 校验附件格式与缩进、落款居中/顺序/日期格式；
   - 给定 `--input` 时从 JSON 重新规范化预期并逐元素比对正文/表格/附件/落款/标题，比只检查“看起来像”更严格；
   - 输出 `OK`/错误列表与统计摘要，退出码约定见 README。
+- `scripts/font_detection.py`：读取 OpenType/TrueType/TTC 的 name 表，优先 fontconfig，补充标准目录与 `--font-dir` 扫描；返回五款字体的发现状态、方法/路径和检测可用性，不做静默替换。
 - `scripts/check_fonts.py`：独立检查五款字体，供工作流在生成前调用；退出码 0 全在，1 缺字，2 无法检测，`--skip` 人工跳过。
-- `tests/test_meeting_minutes.py`：stdlib `unittest`，不依赖 pytest。失败信息定位到输入路径或 DOCX 角色。
+- `scripts/doctor.py`：只读检查 Python、`python-docx`、五款字体与渲染器线索，输出 A/B/C 分级；A/B 返回 2；不写文件、不联网、不上传。
+- `scripts/package.py`：发布校验与候选包构建。校验 SKILL 元数据、版本/作者/许可、图标尺寸、文本个人路径和核心文件清单；生成 `dist/core/`、`dist/claude/`、`dist/workbuddy/`、`dist/chatgpt-plugin/`、三个确定性 ZIP 与 `release-manifest.json`。只负责本地构建，不执行上传、提交审核或 Release。
+- `packaging/release.json` 与 `packaging/assets/`：发布元数据与 48/128/256/512 px 图标的唯一配置来源；WorkBuddy 扩展字段仅由打包器注入其变体，不回写通用 `SKILL.md`。
+- `references/compatibility.md`：各平台产物、安装方式、官方依据、真实验证矩阵、字体/渲染边界和发布前待办；平台状态变化时先更新此文件与测试。
+- `tests/test_meeting_minutes.py`：stdlib `unittest`，不依赖 pytest。失败信息定位到输入路径或 DOCX 角色；覆盖内容、构建、校验与字体检测分支。
+- `tests/test_packaging.py`：使用临时目录验证版本/作者/许可/名称/长度/图标/个人路径等失败路径、各渠道包内容、核心文件完整性、WorkBuddy 字段隔离、插件引用、ZIP 安全与重复构建哈希一致。
 - `examples/fictional-meeting.json`：**完全虚构**的示例素材（星海科技有限公司、林岚等均为虚构），只用于演示层级、正文括号、表格、附件和落款，不得当作真实会议事实模板粘贴。对应 DOCX 是示例产物。
 
 ## 3. 不变量与实现细节
@@ -55,24 +61,29 @@
 - **固定可验证的输入契约**：本版用有上限、无未知字段、拒绝重复键和明显占位符的 JSON 规范，避免模型输出无法稳定渲染的任意字段/样式。
 - **独立校验**：旧版没有独立读回校验；本版检查 OOXML 实际结构及逐元素内容一致性，同时明确其不证明分页/字体实际显示。
 - **减少危险的 Word 自动化**：本版不通过 Word GUI/AppleScript 宏操纵用户文档，不修改系统字体设置；只用 python-docx 生成文件、用外置渲染检查。这样可重复、可测试，也不容易在用户机器上留下不可控副作用。
-- **可移植依赖**：核心只需要 Python + python-docx + 可选 fc-list；字体缺失或检测不可用会明确提示，不把本机缓存路径/个人路径写死到脚本。
+- **可移植依赖**：核心只需要 Python + python-docx；fontconfig 是可选加速/发现来源，缺它时直接读取字体文件，不再把 `fc-list` 当硬依赖。字体缺失或检测不可用会明确提示，不把本机缓存路径/个人路径写死到脚本。
 
 ## 5. 修改流程与回归测试
 
 ### 开发环境
 
-- Python ≥ 3.10，推荐 3.12；`python-docx >= 1.2.0`（已在 1.2.0 测试）；`fc-list` 来自 fontconfig，仅字体检测需要。
+- Python ≥ 3.10，推荐 3.12；`python-docx == 1.2.0`（已在 1.2.0 测试）；`fc-list` 来自 fontconfig，可用时优先使用，但缺省时仍能扫描标准字体目录与 `--font-dir`。
+- 排版所需五款字体不随仓库分发，必须由运行环境自行合法安装。标准目录因操作系统而异；检测给出的是当前环境结论，不是字体授权。
 - 在 skill 根目录运行：
 
 ```bash
+python3 scripts/doctor.py
+python3 scripts/check_fonts.py
 python3 -m unittest discover -s tests -v
 python3 scripts/build_docx.py --input examples/fictional-meeting.json \
   --output examples/fictional-meeting.docx --confirm --force --skip-font-check
 python3 scripts/validate_docx.py --docx examples/fictional-meeting.docx \
   --input examples/fictional-meeting.json
+python3 scripts/package.py --check
+python3 scripts/package.py --output-dir dist
 ```
 
-当前环境缺少 fc-list 时示例生成可用 `--skip-font-check`，但正式交付前应在装有字体的环境跑 `check_fonts.py` 并目视检查。不要为了通过测试而默认跳过字体检查。
+`--skip-font-check` 只用于人工已确认字体存在、或生成可重建的仓库内示例等非最终排障场景；不能在字体缺失/不可确认时用它伪造正式交付条件。正式交付前应运行 `check_fonts.py` 并目视检查；在本机装有五款字体的环境中，步骤示例应移除跳过参数并验证默认路径。
 
 ### 新增/修改规范时
 
@@ -80,6 +91,7 @@ python3 scripts/validate_docx.py --docx examples/fictional-meeting.docx \
 2. 同步修改 `build_docx.py` 常量/写逻辑与 `validate_docx.py` 校验逻辑；校验器不要导构建器内部函数作为唯一判断。
 3. 更新 `tests/test_meeting_minutes.py`：加正向用例、边界值、负向用例和篡改检测用例。
 4. 重新生成示例，运行全套 unittest、校验器和渲染目视检查；在交付说明中写明覆盖变化和未覆盖限制。
+5. 涉及版本、描述、平台元数据或发行范围时，同步更新 `packaging/release.json`、`SKILL.md`、`CHANGELOG.md`、`references/compatibility.md` 与 `tests/test_packaging.py`，运行 `package.py --check` 并检查生成包；**不要为通过校验而改真实支持状态或谎报平台实测。**
 
 ### 常见维护陷阱
 
@@ -89,3 +101,17 @@ python3 scripts/validate_docx.py --docx examples/fictional-meeting.docx \
 - 将正文括号注释仅按第一个正则匹配处理嵌套/多段：使用栈或等价算法，并用测试覆盖。
 - 用户改了 DOCX 却继续用旧 JSON 校验：内容一致性必失败；应同步更新 JSON 或明确只做版式检查，不能悄悄忽略正文差异。
 - 误把“自动校验通过”宣传为“已在所有 Word 版本/打印机上完全一致”：保持说明边界。
+- 在通用 `SKILL.md` frontmatter 中加入 WorkBuddy 专有字段：会污染其他平台的 Agent Skill 元数据；保持单源 SKILL 规范，渠道变体由打包器生成。
+- 把 `dist/`、用户 `output/`、`.render-check/`、`__pycache__`、字体或个人绝对路径带进发布包：`package.py` 会阻断或排除这些内容；提交前仍应检查 `git status`。
+- 将打包器脚本本身当作“已完成平台提交”：它没有网络上传、审核或 Release 逻辑，也没有真实平台导入的证明。
+
+## 6. 发布与平台适配
+
+- **单一事实来源**：仓库根目录即通用 Agent Skills 源，`SKILL.md` 本体保留规范字段；前端展示信息、图标文件映射、作者、许可与平台差异配置在 `packaging/release.json`。
+- **Python 运行核心**是本 Skill 的真实能力，不伪装成纯网页技能：暂不提供 MCP 服务、HTTP 应用连接、联网字体检测或远程上传；无 Python 的托管环境应如实按 A 级交付，不能只凭压缩包结构宣称“可直接出合规 Word”。
+- **渠道包**：
+  - `dist/core/meeting-minutes-cn/`：通用 Agent Skills（含 SKILL 指导、脚本、参考、示例与许可）；DSH 已验证安装位置，其他平台按宿主规范。
+  - `dist/claude/meeting-minutes-cn/` 与 `...-claude.zip`：ZIP 根保持同名文件夹，供 Claude 技能上传/目录安装；未实机导入。
+  - `dist/workbuddy/meeting-minutes-cn/` 与 `...-workbuddy.zip`：仅该变体替换 frontmatter 的 WorkBuddy 展示字段；上传入口与开放平台审核以目标页面为准，未实机导入、未上架。
+  - `dist/chatgpt-plugin/` 与 `...-codex-plugin.zip`：根为 `plugin.json`、`skills/meeting-minutes-cn/`、`assets/`、README/LICENSE/PRIVACY/TERMS；无服务连接。Plan 对齐 Agent Plugins schema 1.0.0 与 OpenAI `extensions.com.openai.interface`；未在 Codex 本地源或 ChatGPT 真机测试、未提交审核。
+- **版本与哈希**：`release.json`、通用 SKILL 的 `metadata.version/author`、WorkBuddy 变体、插件 `plugin.json`、ZIP 名、`release-manifest.json` 必须一致。本轮仅准备 v1.1.0 候选版本和本地包，不自动推送 Git 或平台发布；测试的最终计数、平台支持状态与真实验收记录以仓库文档和运行结果为准。

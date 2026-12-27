@@ -12,8 +12,6 @@ import argparse
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -34,6 +32,8 @@ except ModuleNotFoundError as exc:  # pragma: no cover - dependency guard
         "缺少 python-docx。请先安装 python-docx（建议 1.2.0 或兼容版本）后重试。"
     ) from exc
 
+from font_detection import REQUIRED_FONTS, inspect_required_fonts
+
 
 SCHEMA_VERSION = 1
 FONT_TITLE = "方正小标宋简体"
@@ -41,14 +41,6 @@ FONT_HEITI = "黑体"
 FONT_KAI = "楷体_GB2312"
 FONT_FANGSONG = "仿宋_GB2312"
 FONT_SONG = "宋体"
-
-REQUIRED_FONTS = [
-    ("方正小标宋简体", "标题（二号）"),
-    ("黑体", "一级标题、表格标题"),
-    ("楷体_GB2312", "二级标题、正文注释"),
-    ("仿宋_GB2312", "正文、三级/四级/五级标题、表格正文、附件、落款"),
-    ("宋体", "页码（四号）"),
-]
 
 # Page geometry: A4 with the margins from the format brief.
 PAGE_WIDTH_MM = 210.0
@@ -1188,47 +1180,22 @@ def create_document(data: dict[str, Any], line_spacing_pt: float = DEFAULT_LINE_
     return doc
 
 
-def check_required_fonts() -> tuple[list[str] | None, str | None]:
-    """Check required families with fontconfig when available.
+def check_required_fonts(
+    extra_dirs: tuple[str | Path, ...] = (),
+) -> tuple[list[str] | None, str | None]:
+    """Return (missing_fonts, note) using fontconfig or direct name-table scans.
 
-    Returns (missing_fonts, note). missing_fonts is None when detection is not
-    possible on this machine; callers may still build but should surface the note.
+    missing_fonts is None only when no detector could produce a font inventory.
+    In that case callers may still build, but must surface the uncertainty.
     """
-    fc_list = shutil.which("fc-list")
-    if not fc_list:
+    inspection = inspect_required_fonts(extra_dirs=extra_dirs)
+    if not inspection.available:
+        note = "；".join(inspection.notes) or "未检测到可用的字体信息。"
         return None, (
-            "未找到 fc-list，无法自动检测字体；生成器仍会把规范字体名写入 DOCX，"
+            f"无法自动检测字体（{note}）；生成器仍会把规范字体名写入 DOCX，"
             "请在打开文件前确认已安装全部五款字体。"
         )
-    try:
-        with tempfile.TemporaryDirectory(prefix="meeting-minutes-fontcache-") as cache_dir:
-            env = os.environ.copy()
-            env["XDG_CACHE_HOME"] = cache_dir
-            completed = subprocess.run(
-                [fc_list, ":", "family"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=20,
-                env=env,
-            )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return None, f"字体自动检测未完成（{exc}）；请手动确认五款规范字体已安装。"
-    if completed.returncode != 0:
-        return None, (
-            "字体自动检测失败；生成器仍会把规范字体名写入 DOCX，请在打开文件前确认已安装。"
-        )
-    families: set[str] = set()
-    for line in completed.stdout.splitlines():
-        for family in line.split(","):
-            cleaned = family.replace("\\-", "-").strip()
-            if cleaned:
-                families.add(unicodedata.normalize("NFC", cleaned))
-    missing = [
-        name for name, _usage in REQUIRED_FONTS
-        if unicodedata.normalize("NFC", name) not in families
-    ]
-    return missing, None
+    return list(inspection.missing), ("；".join(inspection.notes) or None)
 
 
 def build_docx(
@@ -1238,6 +1205,7 @@ def build_docx(
     line_spacing_pt: float = DEFAULT_LINE_SPACING_PT,
     force: bool = False,
     skip_font_check: bool = False,
+    font_dirs: tuple[str | Path, ...] = (),
 ) -> dict[str, Any]:
     """Validate JSON, check prerequisites, and atomically write a DOCX."""
     normalized = load_input(input_path)
@@ -1260,7 +1228,7 @@ def build_docx(
     if skip_font_check:
         missing, font_note = None, "已按 --skip-font-check 跳过字体检测。"
     else:
-        missing, font_note = check_required_fonts()
+        missing, font_note = check_required_fonts(font_dirs)
         if missing:
             details = [f"缺少 {name}：{usage}" for name, usage in REQUIRED_FONTS if name in missing]
             raise BuildError("缺少规范要求的字体，已停止生成，避免产出静默回退字体的 DOCX。", details=details)
@@ -1325,6 +1293,13 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="跳过本机字体检测；仅在已人工确认字体齐全或非最终环境时使用",
     )
+    parser.add_argument(
+        "--font-dir",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="额外的字体目录或字体文件（可重复）；系统字体缓存未收录时可指定",
+    )
     return parser
 
 
@@ -1347,6 +1322,7 @@ def main(argv: list[str] | None = None) -> int:
             line_spacing_pt=args.line_spacing,
             force=args.force,
             skip_font_check=args.skip_font_check,
+            font_dirs=tuple(args.font_dir),
         )
     except InputError as exc:
         print("❌ 输入数据未通过校验，未生成文件：", file=sys.stderr)

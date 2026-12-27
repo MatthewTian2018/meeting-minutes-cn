@@ -9,4 +9,4 @@ __pycache__/
 # Local runs and previews
 output/
 .render-check/
-
+dist/

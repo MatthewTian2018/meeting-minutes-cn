@@ -7,6 +7,7 @@ import contextlib
 import copy
 import io
 import json
+import struct
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,8 @@ SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import build_docx as b  # noqa: E402
+import doctor as doctor_mod  # noqa: E402
+import font_detection as fd  # noqa: E402
 import validate_docx as v  # noqa: E402
 
 from docx import Document  # noqa: E402
@@ -571,6 +574,149 @@ class BuildAndValidationTests(unittest.TestCase):
             result = v.validate_docx(bad)
             self.assertFalse(result["ok"])
             self.assertTrue(any("无法打开 DOCX" in e for e in result["errors"]))
+
+
+def write_synthetic_font(path: Path, names: list[str]) -> None:
+    """Write a minimal SFNT container carrying only Unicode family names."""
+    records = []
+    strings = bytearray()
+    for name in names:
+        raw = name.encode("utf-16-be")
+        records.append(
+            struct.pack(">HHHHHH", 3, 1, 0x0804, 1, len(raw), len(strings))
+        )
+        strings.extend(raw)
+    count = len(records)
+    table = (
+        struct.pack(">HHH", 0, count, 6 + 12 * count)
+        + b"".join(records)
+        + bytes(strings)
+    )
+    header = struct.pack(">IHHHH", 0x00010000, 1, 0, 0, 0)
+    directory = struct.pack(">4sIII", b"name", 0, 28, len(table))
+    path.write_bytes(header + directory + table)
+
+
+class FontDetectionTests(unittest.TestCase):
+    def test_direct_sfnt_scan_finds_all_five_without_fontconfig(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            font_dir = Path(td) / "fonts"
+            font_dir.mkdir()
+            names = [name for name, _usage in fd.REQUIRED_FONTS] + ["Arial"]
+            write_synthetic_font(font_dir / "fixture.ttc", names)
+            inspection = fd.inspect_required_fonts(
+                extra_dirs=[font_dir],
+                use_fontconfig=False,
+                use_platform_dirs=False,
+            )
+            self.assertTrue(inspection.available)
+            self.assertTrue(inspection.all_found)
+            self.assertEqual(inspection.missing, ())
+            self.assertIn("sfnt", inspection.methods)
+            self.assertIn("Arial", fd.font_names_from_file(font_dir / "fixture.ttc"))
+
+    def test_direct_scan_reports_missing_family_and_bad_extra_path(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            font_dir = Path(td) / "fonts"
+            font_dir.mkdir()
+            write_synthetic_font(font_dir / "partial.ttf", ["黑体", "宋体"])
+            missing_path = Path(td) / "absent"
+            inspection = fd.inspect_required_fonts(
+                extra_dirs=[font_dir, missing_path],
+                use_fontconfig=False,
+                use_platform_dirs=False,
+            )
+            self.assertTrue(inspection.available)
+            self.assertEqual(
+                set(inspection.missing),
+                {"方正小标宋简体", "楷体_GB2312", "仿宋_GB2312"},
+            )
+            self.assertTrue(any("字体路径不存在" in note for note in inspection.notes))
+
+    def test_unavailable_detection_is_unknown_not_all_found(self) -> None:
+        inspection = fd.inspect_required_fonts(
+            extra_dirs=[],
+            use_fontconfig=False,
+            use_platform_dirs=False,
+        )
+        self.assertFalse(inspection.available)
+        self.assertFalse(inspection.all_found)
+        self.assertIn("未找到 fontconfig", "；".join(inspection.notes))
+
+    def test_builder_forwards_extra_font_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out.docx"
+            with mock.patch.object(
+                b, "check_required_fonts", return_value=([], None)
+            ) as detector:
+                b.build_docx(SAMPLE_JSON, out, font_dirs=("/custom/fonts",))
+            detector.assert_called_once_with(("/custom/fonts",))
+
+
+class DoctorTests(unittest.TestCase):
+    def _inspection(self) -> fd.FontInspection:
+        return fd.FontInspection(
+            required=tuple(name for name, _usage in fd.REQUIRED_FONTS),
+            missing=(),
+            detected_family_count=5,
+            methods=("sfnt",),
+            notes=(),
+        )
+
+    def test_doctor_level_c_when_build_and_viewer_ready(self) -> None:
+        with mock.patch.object(
+            doctor_mod, "check_python", return_value=doctor_mod.Check("Python", "pass", "3.12")
+        ), mock.patch.object(
+            doctor_mod,
+            "check_python_docx",
+            return_value=(doctor_mod.Check("python-docx", "pass", "1.2.0"), True),
+        ), mock.patch.object(
+            doctor_mod, "inspect_required_fonts", return_value=self._inspection()
+        ), mock.patch.object(
+            doctor_mod, "detect_office_viewers", return_value=(["/Applications/Microsoft Word.app"], [])
+        ):
+            code, _checks, summary = doctor_mod.run_doctor()
+        self.assertEqual(code, 0)
+        self.assertIn("能力等级：C", summary)
+
+    def test_doctor_level_b_when_fonts_or_viewer_missing(self) -> None:
+        missing_fonts = fd.FontInspection(
+            required=tuple(name for name, _usage in fd.REQUIRED_FONTS),
+            missing=("黑体",),
+            detected_family_count=4,
+            methods=("sfnt",),
+            notes=(),
+        )
+        with mock.patch.object(
+            doctor_mod, "check_python", return_value=doctor_mod.Check("Python", "pass", "3.12")
+        ), mock.patch.object(
+            doctor_mod,
+            "check_python_docx",
+            return_value=(doctor_mod.Check("python-docx", "pass", "1.2.0"), True),
+        ), mock.patch.object(
+            doctor_mod, "inspect_required_fonts", return_value=missing_fonts
+        ), mock.patch.object(
+            doctor_mod, "detect_office_viewers", return_value=([], [])
+        ):
+            code, _checks, summary = doctor_mod.run_doctor()
+        self.assertEqual(code, 2)
+        self.assertIn("能力等级：B", summary)
+
+    def test_doctor_level_a_when_python_docx_unavailable(self) -> None:
+        with mock.patch.object(
+            doctor_mod, "check_python", return_value=doctor_mod.Check("Python", "pass", "3.12")
+        ), mock.patch.object(
+            doctor_mod,
+            "check_python_docx",
+            return_value=(doctor_mod.Check("python-docx", "fail", "missing"), False),
+        ), mock.patch.object(
+            doctor_mod, "inspect_required_fonts", return_value=self._inspection()
+        ), mock.patch.object(
+            doctor_mod, "detect_office_viewers", return_value=(["Word"], [])
+        ):
+            code, _checks, summary = doctor_mod.run_doctor()
+        self.assertEqual(code, 2)
+        self.assertIn("能力等级：A", summary)
 
 
 if __name__ == "__main__":
