@@ -16,6 +16,7 @@
 - `SKILL.md` 迁移至 Agent Skills 规范推荐元数据：`license`、`compatibility`、`metadata`（版本与作者），顶层不再保留非标准 `version`；命令示例改为显式技能目录与工作目录，减少对 DSH 专有路径和 interpreter 的硬编码。
 - `check_fonts.py` 复用跨平台检测，支持 `--font-dir`；缺少 fontconfig 且目录扫描未找到时，不再和“已安装”混为一谈。
 - `build_docx.py` 字体预检支持所有平台，并增加 `--font-dir`；`--skip-font-check` 仅作人工确认后的排障手段。
+- `package.py` 统一将核心文本输入与产物规范为 LF，正确解析 Windows CRLF 检出；新增跨换行构建一致性回归测试。
 
 ### 已知限制
 

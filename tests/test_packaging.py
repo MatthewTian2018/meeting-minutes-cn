@@ -78,6 +78,45 @@ class ReleaseValidationTests(unittest.TestCase):
             )
             self.assertEqual(set(result["artifacts"]), {"claude", "workbuddy", "codex-plugin"})
 
+    def test_crlf_checkout_produces_identical_lf_packages(self) -> None:
+        crlf_skill = (ROOT / "SKILL.md").read_bytes().decode("utf-8").replace("\n", "\r\n")
+        frontmatter, body = pkg.parse_frontmatter(crlf_skill)
+        self.assertEqual(frontmatter["name"], NAME)
+        self.assertNotIn("\r", body)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            lf_root = copy_source(parent / "lf")
+            crlf_root = copy_source(parent / "crlf")
+            paths = [
+                relative
+                for relative in pkg.CORE_FILES
+                if relative == "LICENSE"
+                or Path(relative).suffix.lower() in pkg.TEXT_SUFFIXES
+            ]
+            paths.append("packaging/release.json")
+            for relative in paths:
+                lf_path = lf_root / relative
+                crlf_path = crlf_root / relative
+                lf_bytes = lf_path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                lf_path.write_bytes(lf_bytes)
+                crlf_path.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
+                self.assertIn(b"\r\n", crlf_path.read_bytes())
+
+            lf_result = pkg.build_packages(root=lf_root, output_dir=parent / "lf-out")
+            crlf_result = pkg.build_packages(root=crlf_root, output_dir=parent / "crlf-out")
+            self.assertEqual(lf_result["artifacts"], crlf_result["artifacts"])
+            manifest = Path(crlf_result["manifest"]).read_bytes()
+            self.assertNotIn(b"\r", manifest)
+            for channel in ("claude", "workbuddy"):
+                archive = parent / "crlf-out" / crlf_result["artifacts"][channel]["filename"]
+                with zipfile.ZipFile(archive) as package:
+                    skill = package.read(f"{NAME}/SKILL.md")
+                self.assertNotIn(b"\r", skill)
+                if channel == "workbuddy":
+                    self.assertIn(b"display_name:", skill)
+                    self.assertEqual(pkg.parse_frontmatter(skill.decode("utf-8"))[0]["name"], NAME)
+
     def _assert_error(self, mutate, fragment: str) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_source(Path(tmp))

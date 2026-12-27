@@ -73,6 +73,15 @@ class PackageError(RuntimeError):
     """Release inputs or generated archives failed validation."""
 
 
+def _normalize_newlines(text: str) -> str:
+    """Treat CRLF and lone CR checkouts as the same logical text."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _read_text(path: Path) -> str:
+    return _normalize_newlines(path.read_text(encoding="utf-8"))
+
+
 def _scalar(value: str) -> Any:
     value = value.strip()
     if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
@@ -87,6 +96,7 @@ def _scalar(value: str) -> Any:
 
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     """Parse the small YAML subset used by SKILL.md, preserving the body."""
+    text = _normalize_newlines(text)
     if not text.startswith("---\n"):
         raise PackageError("SKILL.md 必须以 --- 开头")
     end = text.find("\n---\n", 4)
@@ -136,7 +146,7 @@ def _quoted(value: str) -> str:
 def load_release_config(root: Path = ROOT) -> dict[str, Any]:
     config_path = root / "packaging" / "release.json"
     try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config = json.loads(_read_text(config_path))
     except FileNotFoundError as exc:
         raise PackageError(f"缺少发布配置：{config_path}") from exc
     except json.JSONDecodeError as exc:
@@ -290,7 +300,7 @@ def validate_release_sources(root: Path = ROOT) -> tuple[dict[str, Any], dict[st
             raise PackageError(f"openai.{key} 必须是非空字符串列表")
 
     skill_path = root / "SKILL.md"
-    original = skill_path.read_text(encoding="utf-8")
+    original = _read_text(skill_path)
     frontmatter, body = parse_frontmatter(original)
     if frontmatter.get("name") != config["name"]:
         raise PackageError("SKILL.md 的 name 与发布配置不一致")
@@ -315,10 +325,10 @@ def validate_release_sources(root: Path = ROOT) -> tuple[dict[str, Any], dict[st
     for extra in ("PRIVACY.md", "TERMS.md"):
         if not (root / extra).is_file():
             raise PackageError(f"缺少发布文档：{extra}")
-    license_text = (root / "LICENSE").read_text(encoding="utf-8")
+    license_text = _read_text(root / "LICENSE")
     if config["license"] == "Apache-2.0" and "Apache License" not in license_text:
         raise PackageError("LICENSE 与 Apache-2.0 声明不一致")
-    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    changelog = _read_text(root / "CHANGELOG.md")
     if f"## [{config['version']}]" not in changelog:
         raise PackageError(f"CHANGELOG.md 缺少 {config['version']} 条目")
 
@@ -329,7 +339,7 @@ def validate_release_sources(root: Path = ROOT) -> tuple[dict[str, Any], dict[st
         if path.stat().st_size == 0:
             raise PackageError(f"发布文件为空：{relative}")
         if path.suffix.lower() in TEXT_SUFFIXES:
-            text = path.read_text(encoding="utf-8")
+            text = _read_text(path)
             if _contains_personal_path(text):
                 raise PackageError(f"发布文件含本机个人路径：{relative}")
     if _contains_personal_path(original):
@@ -373,7 +383,16 @@ def validate_release_sources(root: Path = ROOT) -> tuple[dict[str, Any], dict[st
 
 
 def _core_payload(root: Path) -> dict[str, bytes]:
-    return {relative: (root / relative).read_bytes() for relative in CORE_FILES}
+    payload: dict[str, bytes] = {}
+    for relative in CORE_FILES:
+        data = (root / relative).read_bytes()
+        path = Path(relative)
+        if relative == "LICENSE" or path.suffix.lower() in TEXT_SUFFIXES:
+            # Canonical LF bytes keep archives identical across Git checkouts
+            # with different core.autocrlf settings.
+            data = _normalize_newlines(data.decode("utf-8")).encode("utf-8")
+        payload[relative] = data
+    return payload
 
 
 def _archive_entries(
@@ -544,6 +563,7 @@ def build_packages(
     manifest_path.write_text(
         json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
     result["manifest"] = str(manifest_path.resolve())
     return result
