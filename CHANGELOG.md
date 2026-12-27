@@ -18,7 +18,7 @@
 - `build_docx.py` 字体预检支持所有平台，并增加 `--font-dir`；`--skip-font-check` 仅作人工确认后的排障手段。
 - `package.py` 统一将核心文本输入与产物规范为 LF，正确解析 Windows CRLF 检出；新增跨换行构建一致性回归测试。
 - 新增共享 `scripts/console.py`，让构建、校验、字体检查、体检与发布打包入口在 Windows 传统 cp1252 控制台下也能安全输出中文；新增对应 CLI 回归测试。
-- CI 的六个组合保持 Ubuntu、Windows、macOS 与 Python 3.10/3.12 不变；macOS 3.12 保留 `macos-latest`（Apple Silicon），macOS 3.10 明确调度到 `macos-26-intel`，避免公共 arm64 runner 容量不足导致未启动即取消。
+- CI 的六个组合保持 Ubuntu、Windows、macOS 与 Python 3.10/3.12 不变；两个 macOS 组合明确调度到 `macos-26-intel`，避免公共 arm64 runner 容量不足导致未启动即取消；Apple Silicon 由本机测试补充。
 
 ### 已知限制
 

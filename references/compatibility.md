@@ -83,7 +83,7 @@ python3 -m unittest discover -s tests -v
 
 `doctor.py` 在运行环境中给出动态结论，比上表更重要：**A 级**可起草与 JSON；**B 级**可运行部分脚本但缺字体/检测/渲染，要列出缺口；**C 级**才具备本机完整生成与渲染验收条件。自动校验通过也不等于人工查看过真实分页。
 
-持续集成矩阵中的 macOS Python 3.12 使用 Apple Silicon 的 `macos-latest`，macOS Python 3.10 使用 GitHub 官方 Intel 标签 `macos-26-intel`；两个 macOS 任务共同覆盖两种架构，并避开公共 arm64 runner 容量不足造成任务未启动即被取消。GitHub 的 runner 标签与容量会变化，以仓库工作流和 Actions 实际结果为准。
+持续集成矩阵中的两个 macOS 组合（Python 3.10 与 3.12）使用 GitHub 官方 Intel 标签 `macos-26-intel`，以避开公共 arm64 runner 容量不足造成任务未启动即被取消；Apple Silicon（arm64）macOS 由本机测试补充。GitHub 的 runner 标签与容量会变化，以仓库工作流和 Actions 实际结果为准。
 
 ## 五、字体、依赖与渲染边界
 
