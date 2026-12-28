@@ -171,6 +171,13 @@ class RenderTests(unittest.TestCase):
         positions = [texts.index(h) for h in SECTION_HEADINGS]
         self.assertEqual(positions, sorted(positions))
         self.assertGreaterEqual(len(doc.tables), 3)
+        for table in doc.tables:
+            borders = table._tbl.tblPr.find(qn("w:tblBorders"))
+            self.assertIsNotNone(borders)
+            self.assertEqual(
+                {child.tag.split("}")[1] for child in borders},
+                {"top", "left", "bottom", "right", "insideH", "insideV"},
+            )
         self.assertTrue(any("上线日期" in t for t in texts))
         self.assertTrue(any("（仅见于笔记）" in t for t in texts))
         self.assertTrue(any(t.startswith("P001：") for t in texts))

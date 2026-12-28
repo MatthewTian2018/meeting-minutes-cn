@@ -183,9 +183,23 @@ def _shade(cell: Any, fill: str) -> None:
     cell._tc.get_or_add_tcPr().append(shd)
 
 
+def _set_borders(table: Any) -> None:
+    """Explicit single-line borders; some viewers ignore style-defined borders."""
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        edge = OxmlElement(f"w:{side}")
+        edge.set(qn("w:val"), "single")
+        edge.set(qn("w:sz"), "4")
+        edge.set(qn("w:space"), "0")
+        edge.set(qn("w:color"), "000000")
+        borders.append(edge)
+    table._tbl.tblPr.append(borders)
+
+
 def _table(document: Any, columns: list[str], rows: list[list[str]], *, shade_unspecified: bool = False) -> None:
     table = document.add_table(rows=1, cols=len(columns))
     table.style = "Table Grid"
+    _set_borders(table)
     for cell, text in zip(table.rows[0].cells, columns):
         cell.text = ""
         _set_font(cell.paragraphs[0].add_run(text), FONT_HEADING, 10.5, bold=True)
