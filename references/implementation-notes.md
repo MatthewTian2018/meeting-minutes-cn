@@ -115,4 +115,13 @@ python3 scripts/package.py --output-dir dist
   - `dist/claude/meeting-minutes-cn/` 与 `...-claude.zip`：ZIP 根保持同名文件夹，供 Claude 技能上传/目录安装；未实机导入。
   - `dist/workbuddy/meeting-minutes-cn/` 与 `...-workbuddy.zip`：仅该变体替换 frontmatter 的 WorkBuddy 展示字段；上传入口与开放平台审核以目标页面为准，未实机导入、未上架。
   - `dist/chatgpt-plugin/` 与 `...-codex-plugin.zip`：根为 `plugin.json`、`skills/meeting-minutes-cn/`、`assets/`、README/LICENSE/PRIVACY/TERMS；无服务连接。Plan 对齐 Agent Plugins schema 1.0.0 与 OpenAI `extensions.com.openai.interface`；未在 Codex 本地源或 ChatGPT 真机测试、未提交审核。
-- **版本与哈希**：`release.json`、通用 SKILL 的 `metadata.version/author`、WorkBuddy 变体、插件 `plugin.json`、ZIP 名、`release-manifest.json` 必须一致。本轮仅准备 v1.1.0 候选版本和本地包，不自动推送 Git 或平台发布；测试的最终计数、平台支持状态与真实验收记录以仓库文档和运行结果为准。
+- **版本与哈希**：`release.json`、通用 SKILL 的 `metadata.version/author`、WorkBuddy 变体、插件 `plugin.json`、ZIP 名、`release-manifest.json` 必须一致。本轮仅准备 v2.0.0 候选版本和本地包，不自动推送 Git 或平台发布；测试的最终计数、平台支持状态与真实验收记录以仓库文档和运行结果为准。
+
+## 7. 2.0.0：纪要 + 复盘一次成稿
+
+- **v2 分派**：`build_docx.normalize_document` 遇到整数 `schema_version: 2` 时调用 `normalize_v2_document`，把 `next_steps` 用 `review.actions` 原位展开成一个 `h1` 和若干 `paragraph` 后交给原 v1 校验（`_normalize_v1`），返回 v1 形状、`schema_version` 为 1 的纪要。展开会让后续块的下标后移，所以 `_relabel` 把 v1 报错里的下标映射回模型写的块。`create_document` 会对输入再归一化一次，所以归一化结果必须幂等；`validate_docx` 通过 `load_input` 自动支持 v2，排版与校验规则没有分叉。
+- **`review_schema.py` 不导入 `build_docx`**：后者导入前者来展开下一步计划，反向导入会循环。文本清洗规则（NFC、去首尾空白、拒绝控制字符）在两处各写一份，修改时要同步。
+- **闭环率由脚本覆盖**：模型给的“决策闭环率”只作参考，`build_review.finalize_review` 用 `compute_closure` 的结果覆盖，并在 stdout 提示。这样同一份事实每次得分一致，评分不随模型措辞漂移；其余四维要求 `score + 扣分合计 = 20`，且每处扣分必须挂能在素材文件中找到的编号。
+- **证据编号**：`prep_transcript.py` 输出的 `P###` 与模型写的 `N/M/U` 编号文件，是 `build_review.py --sources` 的唯一依据来源；只有以编号开头的行才算证据行，标题、空行和缩进行都会被忽略。
+- **清洗安全边界**：填充词只在句首或标点后、且后接逗号（短语类）时删除；同一汉字连续 3 次以上才压缩，避免误删“看看”“谢谢”和否定词。扩充词表时必须同步补测试（`tests/test_prep_transcript.py`）。
+- **复盘 DOCX**：普通商务排版，不检查字体；表格显式写六边边框（部分查看器会忽略样式中的边框）；行动项中“待明确”的单元格标黄（`FFF2CC`）；页眉固定为“内部资料 仅供本人参考 不对外分发”。

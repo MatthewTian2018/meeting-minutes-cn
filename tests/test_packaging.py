@@ -60,12 +60,14 @@ def canonical_core_bytes(root: Path, relative: str) -> bytes:
 class ReleaseValidationTests(unittest.TestCase):
     def test_current_sources_validate_and_cli_check_succeeds(self) -> None:
         config, manifest = pkg.validate_release_sources(ROOT)
-        self.assertEqual(config["version"], "1.1.0")
+        self.assertEqual(config["version"], "2.0.0")
         self.assertEqual(config["license"], "Apache-2.0")
         self.assertEqual(manifest["name"], NAME)
         self.assertEqual(manifest["version"], config["version"])
         self.assertIn("references/compatibility.md", pkg.CORE_FILES)
-        self.assertEqual(len(pkg.CORE_FILES), 21)
+        self.assertEqual(len(pkg.CORE_FILES), 31)
+        self.assertIn("scripts/build_review.py", pkg.CORE_FILES)
+        self.assertIn("references/analysis-guide.md", pkg.CORE_FILES)
         self.assertIn(
             "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
             manifest["$schema"],
@@ -74,6 +76,11 @@ class ReleaseValidationTests(unittest.TestCase):
             manifest["extensions"]["com.openai"]["interface"]["capabilities"],
             ["Read", "Write"],
         )
+
+    def test_skill_body_stays_within_token_budget(self) -> None:
+        text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        body = text.split("\n---\n", 1)[1]
+        self.assertLessEqual(len(body.encode("utf-8")), 7168)
 
     def test_cli_output_works_with_legacy_windows_encoding(self) -> None:
         env = os.environ.copy()
@@ -159,7 +166,7 @@ class ReleaseValidationTests(unittest.TestCase):
             skill = root / "SKILL.md"
             skill.write_text(
                 skill.read_text(encoding="utf-8").replace(
-                    '  version: "1.1.0"', '  version: "1.0.0"', 1
+                    '  version: "2.0.0"', '  version: "1.0.0"', 1
                 ),
                 encoding="utf-8",
             )
@@ -221,11 +228,11 @@ class ReleaseValidationTests(unittest.TestCase):
         def mutate(root: Path) -> None:
             path = root / "CHANGELOG.md"
             path.write_text(
-                path.read_text(encoding="utf-8").replace("## [1.1.0]", "## [0.0.0]"),
+                path.read_text(encoding="utf-8").replace("## [2.0.0]", "## [0.0.0]"),
                 encoding="utf-8",
             )
 
-        self._assert_error(mutate, "1.1.0")
+        self._assert_error(mutate, "2.0.0")
 
     def test_missing_core_reference_is_rejected(self) -> None:
         self._assert_error(
@@ -299,7 +306,7 @@ class ReleaseValidationTests(unittest.TestCase):
             "examples_en",
         ):
             self.assertNotIn(key, fm)
-        self.assertEqual(fm["metadata"], {"version": "1.1.0", "author": "Matthew Tian"})
+        self.assertEqual(fm["metadata"], {"version": "2.0.0", "author": "Matthew Tian"})
 
 
 class PackageBuildTests(unittest.TestCase):

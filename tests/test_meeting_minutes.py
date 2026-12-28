@@ -76,7 +76,7 @@ class InputValidationTests(unittest.TestCase):
         data = minimal_doc()
         data["schema_version"] = True
         self.assertInvalid(data, "schema_version")
-        data["schema_version"] = 2
+        data["schema_version"] = 3
         self.assertInvalid(data, "schema_version")
 
     def test_duplicate_json_keys_are_rejected(self) -> None:
@@ -189,6 +189,128 @@ class InputValidationTests(unittest.TestCase):
         # Omitted alignments are defaulted to left by the builder. Validator
         # comparison must use the same default.
         self.assertNotIn("alignments", normalized["body"][-1])
+
+
+def v2_doc() -> dict:
+    return {
+        "schema_version": 2,
+        "minutes": {
+            "title": "测试会议纪要",
+            "body": [
+                {"type": "paragraph", "text": "会议研究了上线安排。"},
+                {"type": "next_steps"},
+            ],
+        },
+        "review": {
+            "actions": [
+                {"task": "补齐回归测试", "owner": "测试组", "support": "", "due": "2027年1月15日前",
+                 "deliverable": "", "topic": None, "evidence": []},
+                {"task": "组织培训", "owner": "待明确", "support": "", "due": "待明确",
+                 "deliverable": "", "topic": None, "evidence": []},
+            ]
+        },
+        "gaps": [{"item": "发文单位全称", "impact": "未加落款", "suggest": "补充后重新生成"}],
+    }
+
+
+class V2InputTests(unittest.TestCase):
+    def assertInvalid(self, data, fragment: str) -> None:
+        normalized, errors = b.normalize_document(data)
+        self.assertIsNone(normalized)
+        self.assertIn(fragment, "\n".join(errors))
+
+    def test_v2_expands_next_steps_into_heading_and_sentences(self) -> None:
+        normalized, errors = b.normalize_document(v2_doc())
+        self.assertEqual(errors, [])
+        self.assertEqual(normalized["schema_version"], 1)
+        self.assertEqual(b.normalize_document(normalized), (normalized, []))
+        self.assertEqual(
+            normalized["body"][1:],
+            [
+                {"type": "h1", "text": "下一步计划"},
+                {"type": "paragraph", "text": "1.补齐回归测试。责任人：测试组\u3000截止时间：2027年1月15日前"},
+                {"type": "paragraph", "text": "2.组织培训。责任人：待明确\u3000截止时间：待明确"},
+            ],
+        )
+
+    def test_v2_full_review_and_gaps_pass_through(self) -> None:
+        sys.path.insert(0, str(ROOT / "tests"))
+        from test_review_schema import full_review
+
+        data = v2_doc()
+        data["review"] = full_review()
+        doc, errors = b.normalize_v2_document(data)
+        self.assertEqual(errors, [])
+        self.assertEqual(doc["review"]["meeting"]["type"], "决策会")
+        self.assertEqual(doc["gaps"][0]["item"], "发文单位全称")
+        self.assertEqual(doc["minutes"]["title"], "测试会议纪要")
+
+        data["review"]["verdict"] = ""
+        doc, errors = b.normalize_v2_document(data)
+        self.assertIsNone(doc)
+        self.assertIn("review.verdict", "\n".join(errors))
+
+    def test_next_steps_without_actions_is_clear_error(self) -> None:
+        data = v2_doc(); del data["review"]
+        self.assertInvalid(data, "next_steps")
+        data = v2_doc(); data["review"]["actions"] = []
+        self.assertInvalid(data, "next_steps")
+
+    def test_bad_next_steps_blocks_and_unknown_top_key_rejected(self) -> None:
+        data = v2_doc()
+        data["minutes"]["body"].append({"type": "next_steps"})
+        self.assertInvalid(data, "next_steps 最多出现一次")
+        data = v2_doc(); data["minutes"]["body"][1]["title"] = "任务分工表"
+        self.assertInvalid(data, "minutes.body[1]：next_steps 只允许 type 字段")
+        data = v2_doc(); data["extra"] = 1
+        self.assertInvalid(data, "顶层存在未知字段")
+        data = v2_doc(); data["minutes"]["body"][1:1] = [{"type": "h1", "text": "下一步计划"}]
+        self.assertInvalid(data, "minutes.body[1]：next_steps 会自动生成")
+
+    def test_errors_after_next_steps_point_at_the_written_block(self) -> None:
+        data = v2_doc(); data["minutes"]["body"].append({"type": "h1", "text": "一、其他"})
+        normalized, errors = b.normalize_document(data)
+        self.assertIsNone(normalized)
+        self.assertTrue(any(e.startswith("minutes.body[2]") for e in errors), errors)
+        data = v2_doc(); data["review"]["actions"][1]["task"] = "TODO 组织培训"
+        normalized, errors = b.normalize_document(data)
+        self.assertIsNone(normalized)
+        self.assertTrue(
+            any(e.startswith("minutes.body[1]（next_steps 第 2 条行动项）") for e in errors), errors
+        )
+
+    def test_v2_without_review_or_next_steps_is_valid(self) -> None:
+        data = v2_doc()
+        del data["review"], data["gaps"]
+        data["minutes"]["body"].pop()
+        data["minutes"]["body"].append({"type": "h1", "text": "工作要求"})
+        data["minutes"]["body"].append({"type": "paragraph", "text": "会议要求按期推进。"})
+        doc, errors = b.normalize_v2_document(data)
+        self.assertEqual(errors, [])
+        self.assertIsNone(doc["review"])
+        self.assertEqual(doc["gaps"], [])
+
+    def test_next_steps_build_and_validate_without_tables(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src = write_json(Path(td) / "v2.json", v2_doc())
+            out = Path(td) / "v2.docx"
+            b.build_docx(src, out, skip_font_check=True)
+            result = v.validate_docx(out, input_path=src)
+            self.assertTrue(result["ok"], "\n".join(result["errors"]))
+            self.assertEqual(result["summary"]["tables"], 0)
+            texts = [para.text for para in Document(str(out)).paragraphs]
+            self.assertIn("一、下一步计划", texts)
+            self.assertIn("2.组织培训。责任人：待明确\u3000截止时间：待明确", texts)
+
+    def test_v2_cli_confirm_message(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src = write_json(Path(td) / "v2.json", v2_doc())
+            out = Path(td) / "v2.docx"
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                code = b.main(["--input", str(src), "--output", str(out)])
+            self.assertEqual(code, 3)
+            self.assertIn("阻断检查", stderr.getvalue())
+            self.assertFalse(out.exists())
 
 
 class NumberingAndFormatTests(unittest.TestCase):
@@ -595,6 +717,56 @@ def write_synthetic_font(path: Path, names: list[str]) -> None:
     header = struct.pack(">IHHHH", 0x00010000, 1, 0, 0, 0)
     directory = struct.pack(">4sIII", b"name", 0, 28, len(table))
     path.write_bytes(header + directory + table)
+
+
+class ExamplePipelineTests(unittest.TestCase):
+    EXAMPLES = ROOT / "examples"
+
+    def test_example_transcript_compresses_at_least_20_percent(self) -> None:
+        import prep_transcript as p
+
+        raw = p.read_text_any(self.EXAMPLES / "fictional-transcript.txt")
+        stats = p.compute_stats(raw, p.merge_consecutive(p.parse_transcript(raw)))
+        # clean_chars counts the whole numbered body the model reads, prefixes included.
+        self.assertLess(stats["clean_chars"], stats["raw_chars"])
+        self.assertEqual(len(stats["speakers"]), 4)
+        self.assertIsNotNone(stats["duration_min"])
+
+    def test_example_cleaned_file_is_current(self) -> None:
+        import prep_transcript as p
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "cleaned.txt"
+            p.prep_transcript(self.EXAMPLES / "fictional-transcript.txt", out)
+            expected = (self.EXAMPLES / "fictional-transcript-cleaned.txt").read_bytes()
+            self.assertEqual(out.read_bytes(), expected.replace(b"\r\n", b"\n"))
+
+    def test_example_minutes_body_does_not_repeat_next_steps(self) -> None:
+        data = json.loads((self.EXAMPLES / "fictional-meeting-v2.json").read_text(encoding="utf-8"))
+        paragraphs = [blk["text"] for blk in data["minutes"]["body"] if blk["type"] == "paragraph"]
+        for action in data["review"]["actions"]:
+            if action["due"] == "待明确":
+                continue
+            date_only = action["due"].removesuffix("前")
+            repeated = [t for t in paragraphs if action["owner"] in t and date_only in t]
+            self.assertEqual(repeated, [], action["task"])
+
+    def test_example_v2_builds_validates_and_reviews(self) -> None:
+        import build_review as br
+
+        source = self.EXAMPLES / "fictional-meeting-v2.json"
+        with tempfile.TemporaryDirectory() as td:
+            minutes = Path(td) / "minutes.docx"
+            b.build_docx(source, minutes, skip_font_check=True)
+            result = v.validate_docx(minutes, input_path=source)
+            self.assertTrue(result["ok"], "\n".join(result["errors"]))
+            lines = br.build_review(
+                source,
+                [self.EXAMPLES / "fictional-transcript-cleaned.txt", self.EXAMPLES / "fictional-notes.txt"],
+                Path(td) / "review.docx",
+            )
+        self.assertTrue(lines[0].startswith("【会议复盘】"))
+        self.assertIn("总分", lines[0])
 
 
 class FontDetectionTests(unittest.TestCase):

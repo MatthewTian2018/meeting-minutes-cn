@@ -1,5 +1,7 @@
 # 结构化 JSON 规范
 
+> 本文第 1—9 节描述 v1 纪要结构；v2（纪要 + 复盘 + 待补充）见第 10 节。v2 的 `minutes` 与 v1 的 `{title, body}` 同构。
+
 `scripts/build_docx.py` 的输入是 UTF-8 编码的 JSON 对象。它与用户确认的纪要定稿逐字对应；构建器只做校验、去首尾空白、NFC Unicode 规范化、日期规范化、自动标题/附件编号和排版，不改写正文。
 
 ## 1. 最小骨架
@@ -143,10 +145,10 @@
 # 写稿阶段可选：先预览规范化数据，不生成文件
 python3 scripts/build_docx.py --input materials.json --output minutes.docx
 
-# 用户确认后正式生成
+# 完成阻断检查后正式生成
 python3 scripts/build_docx.py --input materials.json --output minutes.docx --confirm
 
-# 用户确认的新版本输出路径；旧版本保留
+# 修改后的新版本输出路径；旧版本保留
 python3 scripts/build_docx.py --input materials-v2.json --output minutes-v2.docx --confirm
 ```
 
@@ -156,7 +158,7 @@ python3 scripts/build_docx.py --input materials-v2.json --output minutes-v2.docx
 | --- | --- | --- |
 | 0 | 成功生成 | 是（原子替换目标路径） |
 | 2 | 输入 JSON 语法/结构/内容校验失败 | 否 |
-| 3 | 输入合法，但缺 `--confirm`（提醒先让用户确认） | 否 |
+| 3 | 输入合法，但缺 `--confirm`（提醒先完成阻断检查） | 否 |
 | 4 | 生成前置条件失败：缺字体、非法行距、输出已存在且未 `--force`、输出目录不存在、输出后缀非 `.docx`、DOCX 写入失败等 | 否 |
 
 其他参数：
@@ -189,3 +191,34 @@ output/
 - JSON 是唯一可重复生成的来源；不要只保留 DOCX 而丢弃素材与 JSON。
 - 用户修改正文时建 `-v2` 等新版本，旧版保留；新 JSON、新 DOCX 成对保存，避免用旧 JSON 去校验新 DOCX。
 - 不在 JSON 中嵌入长会议原始转写或隐私数据；敏感内容按用户组织的文件管理要求存放。
+
+## 10. v2：纪要 + 复盘 + 待补充
+
+一次成稿流程使用 v2。模型只写这一份 JSON：纪要正文、复盘数据和待补充清单都在其中，`build_docx.py` 只取 `minutes`，`build_review.py` 取 `review` 与 `gaps`。
+
+```json
+{
+  "schema_version": 2,
+  "minutes": { "title": "关于……的会议纪要", "body": [ { "type": "paragraph", "text": "……" },
+               { "type": "next_steps" } ] },
+  "review": { "...": "见 analysis-guide.md 第 6 节" },
+  "gaps": [ { "item": "发文单位全称", "impact": "未加落款", "suggest": "补充后重新生成" } ]
+}
+```
+
+| 顶层字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `schema_version` | 是 | 整数 `2` |
+| `minutes` | 是 | 只含 `title`、`body`，规则同第 1—7 节，另增 `next_steps` 块 |
+| `review` | 否 | 完整复盘（字段见 `analysis-guide.md`）；“只要纪要”模式可只写 `{"actions": [...]}`；不需要下一步计划时可省略 |
+| `gaps` | 否 | 待补充清单，每项恰有 `item`、`impact`、`suggest` 三个非空字符串；不进入纪要 |
+
+### `next_steps` 块
+
+- 只有 `type` 一个字段；全文最多一个，一般放在各议题之后、附件与落款之前。
+- 构建时由 `review.actions` 展开为一级标题“下一步计划”（自动编号，如“四、下一步计划”），后接每个行动项一段：`1.修复工单导出模块剩余5个缺陷。责任人：研发部　截止时间：2027年1月17日前`。有配合方时在责任人后加“配合人：…”；字段之间用全角空格；只有一项时不编号。
+- 不要再手写“下一步计划”标题，否则报错。使用 `next_steps` 时 `review.actions` 至少一条，否则报错。正文只写结论与分工概要，任务和时限不要在正文里逐条重复。
+- 生成段落里的错误会标为 `minutes.body[n]（next_steps 第 k 条行动项）`，回到 `review.actions` 第 k 条修改。
+- 缺责任方或时限的行动项写 `待明确`（允许的正式文字），不编造。
+
+展开后的纪要与 v1 完全一致，`validate_docx.py --input <v2.json>` 同样逐元素比对。错误信息带 `minutes.`、`review.`、`gaps` 前缀，指明出错位置。
