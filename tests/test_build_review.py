@@ -156,7 +156,7 @@ class FinalizeTests(unittest.TestCase):
 
 
 class RenderTests(unittest.TestCase):
-    def test_docx_structure_header_tables_and_shading(self) -> None:
+    def test_docx_structure_header_and_tables(self) -> None:
         review = full_review()
         review["actions"][1]["owner"] = "待明确"
         with tempfile.TemporaryDirectory() as td:
@@ -169,7 +169,7 @@ class RenderTests(unittest.TestCase):
         texts = [p.text for p in doc.paragraphs]
         positions = [texts.index(h) for h in SECTION_HEADINGS]
         self.assertEqual(positions, sorted(positions))
-        self.assertGreaterEqual(len(doc.tables), 3)
+        self.assertEqual(len(doc.tables), 2)
         for table in doc.tables:
             borders = table._tbl.tblPr.find(qn("w:tblBorders"))
             self.assertIsNotNone(borders)
@@ -180,15 +180,30 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(any("上线日期" in t for t in texts))
         self.assertTrue(any("（仅见于笔记）" in t for t in texts))
         self.assertTrue(any(t.startswith("P001：") for t in texts))
-        shaded = []
+
+    def test_next_steps_are_sentences_with_unspecified_shaded(self) -> None:
+        review = full_review()
+        review["actions"][1]["owner"] = "待明确"
+        with tempfile.TemporaryDirectory() as td:
+            fx = Fixture(td, v2_document(review))
+            br.build_review(fx.json, fx.sources, fx.out)
+            doc = Document(str(fx.out))
+        texts = [p.text for p in doc.paragraphs]
+        first = "1.补齐回归测试。责任人：测试组\u3000截止时间：1月15日前\u3000交付物：测试报告\u3000所属议题：上线日期"
+        second = "2.组织用户培训。责任人：待明确\u3000配合人：研发部\u3000截止时间：1月18日前\u3000所属议题：培训安排"
+        self.assertEqual(texts.index(second), texts.index(first) + 1)
+        self.assertGreater(texts.index(first), texts.index("五、下一步行动与闭环检查"))
         for table in doc.tables:
-            for row in table.rows:
-                for cell in row.cells:
-                    if cell.text == "待明确":
-                        shd = cell._tc.tcPr.find(qn("w:shd"))
-                        shaded.append(shd is not None and shd.get(qn("w:fill")) == "FFF2CC")
-        self.assertTrue(shaded)
-        self.assertTrue(all(shaded))
+            self.assertNotIn("补齐回归测试", "".join(cell.text for row in table.rows for cell in row.cells))
+
+        def shaded(run) -> bool:
+            shd = run._element.rPr.find(qn("w:shd"))
+            return shd is not None and shd.get(qn("w:fill")) == "FFF2CC"
+
+        para = doc.paragraphs[texts.index(second)]
+        self.assertEqual([run.text for run in para.runs if shaded(run)], ["待明确"])
+        para = doc.paragraphs[texts.index(first)]
+        self.assertFalse(any(shaded(run) for run in para.runs))
 
     def test_disagreement_positions_do_not_double_punctuate(self) -> None:
         review = full_review()
