@@ -1,6 +1,6 @@
 {
   "name": "meeting-minutes-cn",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "license": "Apache-2.0",
   "author": "Matthew Tian",
   "homepage": "https://github.com/MatthewTian2018/meeting-minutes-cn",
@@ -15,26 +15,29 @@
   "workbuddy": {
     "display_name": "中文公文版式会议纪要",
     "display_name_en": "Chinese Official Meeting Minutes",
-    "description_zh": "把会议记录整理成规范中文公文版式会议纪要，生成 DOCX 并自动校验。",
-    "description_en": "Turn meeting notes into formal Chinese official-style meeting minutes with a validated DOCX.",
+    "description_zh": "从逐字稿和手写笔记一次生成公文版式会议纪要与会议复盘（含评分），DOCX 自动校验。",
+    "description_en": "Turn transcripts and handwritten notes into formal Chinese meeting minutes plus a private, scored meeting review, as validated DOCX files.",
     "examples_zh": [
-      "把这份会议记录整理成正式会议纪要，并按行文格式要求生成 Word",
-      "根据录音转写起草中文公文版式会议纪要，先给我确认稿"
+      "把这次会议的逐字稿和笔记整理成纪要和复盘",
+      "按公文格式生成会议纪要，只要纪要"
     ],
     "examples_en": [
-      "Turn these meeting notes into formal Chinese meeting minutes and generate a Word document.",
-      "Draft Chinese official-style meeting minutes from this transcript and show me the draft before generating the DOCX."
+      "Turn this meeting transcript and my notes into minutes and a meeting review.",
+      "Generate formal Chinese meeting minutes only, no review."
     ]
   },
   "openai": {
     "displayName": "Meeting Minutes CN",
-    "shortDescription": "Draft and format Chinese official meeting minutes as validated DOCX.",
-    "longDescription": "A Chinese official-document style meeting-minutes workflow: extract facts from notes or transcripts, present a draft for confirmation, generate a formatted DOCX from structured JSON, and validate content and layout. Not a transcription or e-seal service.",
+    "shortDescription": "Chinese official meeting minutes plus a scored meeting review, as validated DOCX.",
+    "longDescription": "Turns meeting transcripts and handwritten notes into two outputs in one pass: formal Chinese official-style minutes for distribution, and a private review that infers the meeting's purpose, maps participant roles, tracks consensus, disagreements and action-item closure, and scores the meeting on five evidence-backed dimensions. Not a transcription or e-seal service.",
     "category": "Productivity",
-    "capabilities": ["Read", "Write"],
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
     "defaultPrompt": [
-      "Turn these meeting notes into formal Chinese meeting minutes and generate a Word document.",
-      "Draft Chinese official-style meeting minutes from this transcript and show me the confirmation draft first."
+      "Turn this meeting transcript and my notes into minutes and a meeting review.",
+      "Generate formal Chinese meeting minutes only, no review."
     ],
     "composerIcon": "icon-256.png",
     "logo": "icon-512.png"

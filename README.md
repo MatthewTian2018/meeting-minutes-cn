@@ -1,16 +1,19 @@
 # meeting-minutes-cn
 
-把会议录音转写、速记、议程或零散笔记整理成**中文公文版式会议纪要**，并生成经过独立校验的 `.docx`。内容编制与 Word 版式分离：先提取事实、起草并取得用户确认；再由确定性脚本从结构化 JSON 生成，随后做独立版式和内容校验，最后按可用环境进行渲染检查。
+把会议逐字稿、手写笔记（照片）和议程一次整理成两份产物：可分发的**中文公文版式会议纪要** `.docx`，以及仅供本人参考的**会议复盘**（倒推会议目的、参会角色关注点、共识与分歧、行动项闭环、五维评分）。模型只写一份结构化 JSON，纪要、复盘和对话摘要都由确定性脚本生成并校验；常规情况下中途不需要用户确认。
 
 - 仓库：<https://github.com/MatthewTian2018/meeting-minutes-cn>
 - 许可证：Apache License 2.0（见 [LICENSE](LICENSE)）
-- 当前版本：1.1.0 候选版（各平台真实导入与上架状态见[兼容性说明](references/compatibility.md)）
+- 当前版本：2.0.0 候选版（各平台真实导入与上架状态见[兼容性说明](references/compatibility.md)）
 - 适用范围：中文正式会议纪要；**不包含**逐字转写、红头文件/OA 流转、电子印章或扫描签名
 
 ## 核心特点
 
 - **事实约束**：区分已确认事实、解释性措辞与素材缺口；不把“讨论过/建议”升级为“会议决定”。
-- **先确认再生成**：默认先提交完整拟稿和待确认清单；没有明确确认时构建器拒绝写正式文件。
+- **一次成稿**：只在会议名称/日期矛盾、关键结论前后矛盾时先问；其余缺口写“待明确”或列入待补充清单，不打断。
+- **两份产物**：纪要只写结论、分工与时限，可原样分发；评分、个人立场与改进建议只进《会议复盘（内部）》。
+- **倒推分析与评分**：会议类型、召开原因、预期效果、角色分层；目标明确度、讨论聚焦度、决策闭环率、拍板/共识、时间效率五维打分，每处扣分挂原文编号，闭环率由脚本按行动项计算。
+- **省 token**：`prep_transcript.py` 清洗逐字稿（示例压缩 34%）并给段落编号；正文只写一次；`SKILL.md` 正文约 4KB，分析方法按需读取。
 - **确定性版式**：五级自动编号、正文括号注释、表格、附件、落款、奇偶页页码；不依赖手工空格或隐藏字符排版。
 - **独立校验**：逐元素核对 JSON 与 DOCX，并检查页面、段落、字体、表格、页脚和附件结构。
 - **跨平台运行检查**：`doctor.py` 输出 A/B/C 能力分级；字体检测支持 fontconfig 与直接读取字体文件，不再只依赖 `fc-list`。
@@ -41,17 +44,27 @@ meeting-minutes-cn/
 ├── requirements.txt
 ├── .github/workflows/tests.yml       # 三系统 × Python 3.10/3.12 测试矩阵
 ├── examples/
-│   ├── fictional-meeting.json        # 完全虚构的演示素材
+│   ├── fictional-meeting.json        # 完全虚构的演示素材（v1）
 │   ├── fictional-meeting.docx        # 可重建的演示产物
-│   └── fictional-meeting-preview.png # v1.0.0 首页 Quick Look 预览
+│   ├── fictional-meeting-preview.png # v1.0.0 首页 Quick Look 预览
+│   ├── fictional-transcript.txt      # 虚构逐字稿（v2 端到端示例）
+│   ├── fictional-transcript-cleaned.txt
+│   ├── fictional-notes.txt           # 虚构手写笔记识读稿
+│   ├── fictional-meeting-v2.json     # 纪要 + 复盘 + 待补充
+│   ├── fictional-meeting-v2.docx     # 纪要
+│   └── fictional-meeting-v2-review.docx # 会议复盘（内部）
 ├── references/
 │   ├── format-spec.md                # 版式契约
-│   ├── content-guide.md              # 内容编辑与确认方法
+│   ├── analysis-guide.md             # 会议定位、角色分层、要件与评分
+│   ├── content-guide.md              # 纪要写法与结论强度
 │   ├── data-schema.md                # JSON 结构与退出码
 │   ├── implementation-notes.md       # 维护说明
 │   └── compatibility.md              # 各平台安装、支持程度与已知边界
 ├── scripts/
-│   ├── build_docx.py                 # 从 JSON 生成 DOCX
+│   ├── prep_transcript.py            # 逐字稿清洗与段落编号
+│   ├── build_docx.py                 # 从 JSON（v1/v2）生成纪要 DOCX
+│   ├── review_schema.py              # 复盘数据校验与闭环率计算
+│   ├── build_review.py               # 生成复盘 DOCX 与对话摘要
 │   ├── validate_docx.py              # 独立版式与内容校验
 │   ├── check_fonts.py                # 五款字体检查
 │   ├── font_detection.py             # 跨平台字体发现
@@ -62,6 +75,9 @@ meeting-minutes-cn/
 │   └── assets/icon-*.png             # 候选包图标
 ├── tests/
 │   ├── test_meeting_minutes.py
+│   ├── test_prep_transcript.py
+│   ├── test_review_schema.py
+│   ├── test_build_review.py
 │   └── test_packaging.py
 └── dist/                             # 本地生成，默认不提交版本库
 ```
@@ -80,18 +96,27 @@ python3 -m pip install -r requirements.txt
 # 2. 检查五款规范字体：0 全部找到，1 有缺失，2 无法自动确认
 python3 scripts/check_fonts.py
 
-# 3. 用户确认后生成（无 --confirm 不写文件；输出目录须事先存在）
+# 3. 清洗逐字稿（输出目录须事先存在）
 mkdir -p output
+python3 scripts/prep_transcript.py \
+  --input examples/fictional-transcript.txt \
+  --output output/cleaned.txt
+
+# 4. 生成纪要并独立校验版式与内容一致性
 python3 scripts/build_docx.py \
-  --input examples/fictional-meeting.json \
-  --output output/fictional-meeting.docx --confirm
-
-# 4. 独立校验版式与内容一致性
+  --input examples/fictional-meeting-v2.json \
+  --output output/minutes.docx --confirm
 python3 scripts/validate_docx.py \
-  --docx output/fictional-meeting.docx \
-  --input examples/fictional-meeting.json
+  --docx output/minutes.docx \
+  --input examples/fictional-meeting-v2.json
 
-# 5. 回归测试
+# 5. 生成会议复盘（内部）并打印对话摘要
+python3 scripts/build_review.py \
+  --input examples/fictional-meeting-v2.json \
+  --sources output/cleaned.txt examples/fictional-notes.txt \
+  --output output/review.docx
+
+# 6. 回归测试
 python3 -m unittest discover -s tests -v
 ```
 
@@ -117,25 +142,26 @@ python3 scripts/package.py --output-dir dist    # 生成三端 ZIP、可检查�
 
 脚本会检查版本/许可证/作者一致性、核心文件是否齐全、图标尺寸、是否混入 `output/`、缓存或个人路径、ZIP 内目录层级与 CRC；ZIP 使用固定时间戳和权限，同一 Python/zlib 环境中重复构建可复现，不同运行库版本不承诺逐字节相同。产物包括：
 
-- `dist/claude/meeting-minutes-cn/` 与 `meeting-minutes-cn-1.1.0-claude.zip`
-- `dist/workbuddy/meeting-minutes-cn/` 与 `meeting-minutes-cn-1.1.0-workbuddy.zip`
-- `dist/chatgpt-plugin/` 与 `meeting-minutes-cn-1.1.0-codex-plugin.zip`
+- `dist/claude/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.0-claude.zip`
+- `dist/workbuddy/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.0-workbuddy.zip`
+- `dist/chatgpt-plugin/` 与 `meeting-minutes-cn-2.0.0-codex-plugin.zip`
 - `dist/release-manifest.json`（三个 ZIP 的大小、文件数、SHA-256）
 
 脚本**不连接、不上传、不提交任何平台**。
 
 ## 端到端用法
 
-对 Agent 说：**“把这些会议材料整理成正式会议纪要，并按行文格式要求生成 Word。”**
+对 Agent 说：**“把这次会议的逐字稿和笔记整理成纪要和复盘。”**
 
 Agent 会按 [SKILL.md](SKILL.md)：
 
-1. 用 `doctor.py` 判断环境能力；
-2. 读取转写/笔记，区分已确认事实、解释与猜测，建立事实台账；
-3. 在对话中提交完整拟稿、待确认清单与删改说明；
-4. 等用户明确确认后写入结构化 JSON；
-5. 检查字体、构建 DOCX、运行独立校验；
-6. 有渲染器时做目视检查，最后如实交付 DOCX、JSON、校验结果与未完成事项。
+1. 用 `doctor.py` 判断环境能力，用 `prep_transcript.py` 清洗逐字稿，识读笔记照片并逐行编号；
+2. 按 `analysis-guide.md` 倒推会议定位、划分参会人层级、抽取要件并评分；
+3. 一次写出 v2 JSON（纪要正文 + 复盘数据 + 待补充清单）；
+4. 构建并校验纪要 DOCX，生成复盘 DOCX；
+5. 交付两份文件路径，并原样转述脚本输出的摘要（总分、关键结论、行动项、待补充）。
+
+只有会议名称/日期矛盾或关键结论前后矛盾时，Agent 才会先停下来问你。说“只要纪要”可跳过复盘；说“先给我看稿”则先看稿再生成。
 
 用户修改内容时，让 Agent 改 JSON 并生成新版本，不要只手工改 Word 后继续声称与 JSON 一致。
 
@@ -177,10 +203,10 @@ Agent 会按 [SKILL.md](SKILL.md)：
 
 ## 当前验证记录
 
-- 单元测试：**57 项全部通过**（34 项核心测试 + 23 项发布包/元数据/安全/可复现性测试）；在 macOS 与 Python 3.12.14 运行，其中包含用 CRLF 模拟 Windows 检出、验证跨换行打包结果一致，以及强制 cp1252 控制台编码运行打包 CLI 的回归测试。
+- 单元测试：**107 项全部通过**（v2.0.0 新增逐字稿清洗、复盘数据与闭环率、复盘生成、v2 纪要与端到端示例测试）；在 macOS 与 Python 3.12 运行，其中包含用 CRLF 模拟 Windows 检出、验证跨换行打包结果一致，以及强制 cp1252 控制台编码运行打包 CLI 的回归测试。
 - 环境：macOS，Python 3.12.14 + `python-docx==1.2.0`；`doctor.py` 为 C 级；fontconfig 与无 fontconfig 直接扫描两条路径均验证；缺依赖解释器被正确判为 A 级。
 - 字体：本机已安装五款规范字体；示例构建与结构/版式校验通过。
-- 发布包：`package.py --check` 通过（21 个核心文件）；三端候选 ZIP、可检查目录与 `release-manifest.json` 已本地生成，ZIP CRC、元数据隔离、不可变哈希与重复构建均经测试。**仍只是候选包，未上传平台。**
+- 发布包：`package.py --check` 通过（31 个核心文件）；三端候选 ZIP、可检查目录与 `release-manifest.json` 已本地生成，ZIP CRC、元数据隔离、不可变哈希与重复构建均经测试。**仍只是候选包，未上传平台。**
 - CI：工作流覆盖 Ubuntu/macOS/Windows 与 Python 3.10/3.12 共六个组合，每次推送自动执行测试、元数据校验、候选包构建和产物上传，运行结果见仓库 Actions 页面。两个 macOS 组合使用 GitHub 官方 Intel 标签 `macos-26-intel`，避免公共 arm64 runner 容量不足导致任务未启动即被取消；Apple Silicon 由本机 macOS 验证补充。v1.1.0 推送验证中暴露的 Windows CRLF 检出与 cp1252 控制台输出兼容问题，已通过规范化输入/产物换行和命令行输出 UTF-8 守卫修复，并加入回归测试；自动化结果不等同于真实 Windows 字体或 Word/WPS 渲染验收。
 - 渲染：v1.0.0 的完全虚构示例仅做了 macOS Quick Look **首页**目视检查（见 `examples/fictional-meeting-preview.png`），它不显示真实分页页脚；此前的 Word 自动导出尝试超时，**真实 Word/WPS 多页、表格跨页、附件/落款与奇偶页页码验收仍未完成**。
 - 平台：DSH 已识别旧版技能；WorkBuddy、Claude、ChatGPT/Codex 仅生成并校验了候选包，**尚未实机导入、未提交审核、未上架**。
