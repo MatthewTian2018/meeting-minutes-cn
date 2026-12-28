@@ -36,9 +36,13 @@ except ModuleNotFoundError as exc:  # pragma: no cover - dependency guard
     ) from exc
 
 from font_detection import REQUIRED_FONTS, inspect_required_fonts
+from review_schema import actions_table_block, normalize_gaps, normalize_review
 
 
 SCHEMA_VERSION = 1
+SCHEMA_VERSION_V2 = 2
+V2_TOP_KEYS = {"schema_version", "minutes", "review", "gaps"}
+ACTIONS_TABLE_TYPE = "actions_table"
 FONT_TITLE = "方正小标宋简体"
 FONT_HEITI = "黑体"
 FONT_KAI = "楷体_GB2312"
@@ -239,8 +243,93 @@ def _validate_date(value: Any, path: str, errors: list[str]) -> str:
     return f"{year}年{month}月{day}日"
 
 
+def _is_v2(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    version = data.get("schema_version")
+    return type(version) is int and version == SCHEMA_VERSION_V2
+
+
 def normalize_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
-    """Validate raw JSON data and return a normalized, stripped document."""
+    """Validate raw JSON (v1 or v2) and return the normalized minutes document.
+
+    For v2 input only the ``minutes`` part is returned, with any
+    ``actions_table`` block already expanded into a plain ``table`` block. It
+    is a v1-shaped document (``schema_version`` 1), so re-normalizing it, as
+    ``create_document`` does, is idempotent and both versions build alike.
+    """
+    if _is_v2(data):
+        document, errors = normalize_v2_document(data)
+        return (document["minutes"], []) if document is not None else (None, errors)
+    return _normalize_v1(data)
+
+
+def normalize_v2_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
+    """Validate a v2 document: minutes (v1 shape + actions_table), review, gaps."""
+    if not isinstance(data, dict):
+        return None, ["输入数据顶层必须是 JSON 对象"]
+    errors: list[str] = []
+    unknown = sorted(set(data) - V2_TOP_KEYS)
+    if unknown:
+        errors.append(f"顶层存在未知字段：{', '.join(unknown)}")
+    if not _is_v2(data):
+        errors.append(f"schema_version：v2 文档必须为整数 {SCHEMA_VERSION_V2}")
+
+    raw_review = data.get("review")
+    review: dict[str, Any] | None = None
+    if raw_review is not None:
+        actions_only = isinstance(raw_review, dict) and set(raw_review) == {"actions"}
+        review, review_errors = normalize_review(raw_review, full=not actions_only)
+        errors.extend(review_errors)
+    gaps, gap_errors = normalize_gaps(data.get("gaps"))
+    errors.extend(gap_errors)
+
+    minutes = data.get("minutes")
+    if not isinstance(minutes, dict):
+        errors.append("minutes：必须是包含 title 与 body 的对象")
+        return None, errors
+    unknown_minutes = sorted(set(minutes) - {"title", "body"})
+    if unknown_minutes:
+        errors.append(f"minutes：未知字段 {', '.join(unknown_minutes)}")
+
+    body = minutes.get("body")
+    if isinstance(body, list):
+        body = list(body)
+        positions = [
+            index for index, block in enumerate(body)
+            if isinstance(block, dict) and block.get("type") == ACTIONS_TABLE_TYPE
+        ]
+        if len(positions) > 1:
+            errors.append("minutes.body：actions_table 最多出现一次；全部行动项放在同一张任务表中")
+        for index in positions:
+            block = body[index]
+            extra = sorted(set(block) - {"type", "title"})
+            if extra:
+                errors.append(
+                    f"minutes.body[{index}]：actions_table 只允许 type、title 字段，未知字段 {', '.join(extra)}"
+                )
+            raw_actions = raw_review.get("actions") if isinstance(raw_review, dict) else None
+            if not raw_actions:
+                errors.append(
+                    f"minutes.body[{index}]：actions_table 需要 review.actions 中至少一条行动项"
+                )
+            if review is not None and review["actions"] and not extra:
+                body[index] = actions_table_block(block.get("title"), review["actions"])
+            else:
+                # Keep indexes stable for later error messages; the document is invalid anyway.
+                body[index] = {"type": "paragraph", "text": "任务分工表"}
+
+    normalized_minutes, minutes_errors = _normalize_v1(
+        {"schema_version": SCHEMA_VERSION, "title": minutes.get("title"), "body": body}
+    )
+    errors.extend(f"minutes.{error}" for error in minutes_errors)
+    if errors or normalized_minutes is None:
+        return None, errors
+    return {"minutes": normalized_minutes, "review": review, "gaps": gaps}, []
+
+
+def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
+    """Validate a v1 minutes document (``schema_version``, ``title``, ``body``)."""
     errors: list[str] = []
     if not isinstance(data, dict):
         return None, ["输入数据顶层必须是 JSON 对象"]
@@ -251,7 +340,7 @@ def normalize_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
         errors.append(f"顶层存在未知字段：{', '.join(unknown)}")
     version = data.get("schema_version", SCHEMA_VERSION)
     if type(version) is not int or version != SCHEMA_VERSION:
-        errors.append(f"schema_version：仅支持整数 {SCHEMA_VERSION}")
+        errors.append(f"schema_version：仅支持整数 {SCHEMA_VERSION} 或 {SCHEMA_VERSION_V2}")
 
     title = _clean_single_line(data.get("title"), "title", errors)
     raw_body = data.get("body")
@@ -448,8 +537,8 @@ def normalize_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
     return (None, errors) if errors else (normalized, [])
 
 
-def load_input(path: str | Path) -> dict[str, Any]:
-    """Read, normalize, and validate a minutes JSON file."""
+def read_json(path: str | Path) -> Any:
+    """Read a JSON file (BOM tolerated), rejecting duplicate keys."""
     source = Path(path)
     try:
         text = source.read_text(encoding="utf-8-sig")
@@ -463,7 +552,12 @@ def load_input(path: str | Path) -> dict[str, Any]:
         raise InputError(
             [f"JSON 语法错误：第 {exc.lineno} 行第 {exc.colno} 列，{exc.msg}"]
         ) from exc
-    normalized, errors = normalize_document(raw)
+    return raw
+
+
+def load_input(path: str | Path) -> dict[str, Any]:
+    """Read, normalize, and validate a minutes JSON file (v1 or v2)."""
+    normalized, errors = normalize_document(read_json(path))
     if errors or normalized is None:
         raise InputError(errors or ["输入数据无效"])
     return normalized
@@ -1269,8 +1363,8 @@ def build_docx(
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "根据已确认的结构化 JSON 生成中文公文版式会议纪要 DOCX。"
-            "生成前需要先获得用户确认；不带 --confirm 不会写文件。"
+            "根据结构化 JSON（v1 或 v2）生成中文公文版式会议纪要 DOCX。"
+            "生成前需完成阻断检查；不带 --confirm 不会写文件。"
         )
     )
     parser.add_argument("--input", required=True, help="纪要素材 JSON 路径")
@@ -1278,7 +1372,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--confirm",
         action="store_true",
-        help="确认用户已审阅并同意最终纪要正文和待确认项处理结果，允许正式生成",
+        help="确认已完成阻断检查（素材无矛盾、关键结论无冲突），允许正式生成",
     )
     parser.add_argument(
         "--force",
@@ -1315,8 +1409,8 @@ def main(argv: list[str] | None = None) -> int:
         load_input(args.input)
         if not args.confirm:
             print(
-                "未生成文件：请先向用户展示纪要提纲、正文和待确认清单；"
-                "只有用户明确确认后才能追加 --confirm 正式生成。",
+                "未生成文件：请先完成阻断检查（会议名称/日期是否矛盾、关键结论是否冲突），"
+                "确认无误后追加 --confirm。",
                 file=sys.stderr,
             )
             return 3

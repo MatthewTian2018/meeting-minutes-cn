@@ -76,7 +76,7 @@ class InputValidationTests(unittest.TestCase):
         data = minimal_doc()
         data["schema_version"] = True
         self.assertInvalid(data, "schema_version")
-        data["schema_version"] = 2
+        data["schema_version"] = 3
         self.assertInvalid(data, "schema_version")
 
     def test_duplicate_json_keys_are_rejected(self) -> None:
@@ -189,6 +189,109 @@ class InputValidationTests(unittest.TestCase):
         # Omitted alignments are defaulted to left by the builder. Validator
         # comparison must use the same default.
         self.assertNotIn("alignments", normalized["body"][-1])
+
+
+def v2_doc() -> dict:
+    return {
+        "schema_version": 2,
+        "minutes": {
+            "title": "测试会议纪要",
+            "body": [
+                {"type": "paragraph", "text": "会议研究了上线安排。"},
+                {"type": "h1", "text": "任务分工"},
+                {"type": "actions_table", "title": "任务分工表"},
+            ],
+        },
+        "review": {
+            "actions": [
+                {"task": "补齐回归测试", "owner": "测试组", "support": "", "due": "2027年1月15日前",
+                 "deliverable": "", "topic": None, "evidence": []},
+                {"task": "组织培训", "owner": "待明确", "support": "", "due": "待明确",
+                 "deliverable": "", "topic": None, "evidence": []},
+            ]
+        },
+        "gaps": [{"item": "发文单位全称", "impact": "未加落款", "suggest": "补充后重新生成"}],
+    }
+
+
+class V2InputTests(unittest.TestCase):
+    def assertInvalid(self, data, fragment: str) -> None:
+        normalized, errors = b.normalize_document(data)
+        self.assertIsNone(normalized)
+        self.assertIn(fragment, "\n".join(errors))
+
+    def test_v2_expands_actions_table(self) -> None:
+        normalized, errors = b.normalize_document(v2_doc())
+        self.assertEqual(errors, [])
+        self.assertEqual(normalized["schema_version"], 1)
+        self.assertEqual(b.normalize_document(normalized), (normalized, []))
+        table = next(x for x in normalized["body"] if x["type"] == "table")
+        self.assertEqual(table["title"], "任务分工表")
+        self.assertEqual(table["columns"], ["序号", "工作事项", "责任单位", "完成时限"])
+        self.assertEqual(table["rows"][1], ["2", "组织培训", "待明确", "待明确"])
+
+    def test_v2_full_review_and_gaps_pass_through(self) -> None:
+        sys.path.insert(0, str(ROOT / "tests"))
+        from test_review_schema import full_review
+
+        data = v2_doc()
+        data["review"] = full_review()
+        doc, errors = b.normalize_v2_document(data)
+        self.assertEqual(errors, [])
+        self.assertEqual(doc["review"]["meeting"]["type"], "决策会")
+        self.assertEqual(doc["gaps"][0]["item"], "发文单位全称")
+        self.assertEqual(doc["minutes"]["title"], "测试会议纪要")
+
+        data["review"]["verdict"] = ""
+        doc, errors = b.normalize_v2_document(data)
+        self.assertIsNone(doc)
+        self.assertIn("review.verdict", "\n".join(errors))
+
+    def test_actions_table_without_actions_is_clear_error(self) -> None:
+        data = v2_doc(); del data["review"]
+        self.assertInvalid(data, "actions_table")
+        data = v2_doc(); data["review"]["actions"] = []
+        self.assertInvalid(data, "actions_table")
+
+    def test_two_actions_tables_and_unknown_top_key_rejected(self) -> None:
+        data = v2_doc()
+        data["minutes"]["body"].append({"type": "actions_table", "title": "第二张"})
+        self.assertInvalid(data, "actions_table")
+        data = v2_doc(); data["minutes"]["body"][2]["rows"] = []
+        self.assertInvalid(data, "minutes.body[2]")
+        data = v2_doc(); data["extra"] = 1
+        self.assertInvalid(data, "顶层存在未知字段")
+        data = v2_doc(); data["minutes"]["body"][1]["text"] = "一、任务分工"
+        self.assertInvalid(data, "minutes.body[1]")
+
+    def test_v2_without_review_or_table_is_valid(self) -> None:
+        data = v2_doc()
+        del data["review"], data["gaps"]
+        data["minutes"]["body"].pop()
+        data["minutes"]["body"].append({"type": "paragraph", "text": "会议要求按期推进。"})
+        doc, errors = b.normalize_v2_document(data)
+        self.assertEqual(errors, [])
+        self.assertIsNone(doc["review"])
+        self.assertEqual(doc["gaps"], [])
+
+    def test_unspecified_cells_build_and_validate(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src = write_json(Path(td) / "v2.json", v2_doc())
+            out = Path(td) / "v2.docx"
+            b.build_docx(src, out, skip_font_check=True)
+            result = v.validate_docx(out, input_path=src)
+            self.assertTrue(result["ok"], "\n".join(result["errors"]))
+            self.assertEqual(result["summary"]["tables"], 1)
+
+    def test_v2_cli_confirm_message(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src = write_json(Path(td) / "v2.json", v2_doc())
+            out = Path(td) / "v2.docx"
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                code = b.main(["--input", str(src), "--output", str(out)])
+            self.assertEqual(code, 3)
+            self.assertIn("阻断检查", stderr.getvalue())
+            self.assertFalse(out.exists())
 
 
 class NumberingAndFormatTests(unittest.TestCase):
