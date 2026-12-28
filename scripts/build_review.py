@@ -39,7 +39,9 @@ from build_docx import InputError, _is_v2, normalize_v2_document, read_json
 from prep_transcript import PrepError, read_text_any
 from review_schema import (
     CLOSURE_DIMENSION,
+    FIELD_SEPARATOR,
     UNSPECIFIED,
+    action_sentence,
     compute_closure,
     total_and_grade,
 )
@@ -176,12 +178,35 @@ def _heading(document: Any, text: str) -> None:
     _para(document, text, size=13, bold=True, font=FONT_HEADING)
 
 
-def _shade(cell: Any, fill: str) -> None:
+def _shade(run: Any, fill: str) -> None:
+    """Character shading; call after ``_set_font`` so ``w:shd`` follows ``w:sz`` in rPr."""
     shd = OxmlElement("w:shd")
     shd.set(qn("w:val"), "clear")
     shd.set(qn("w:color"), "auto")
     shd.set(qn("w:fill"), fill)
-    cell._tc.get_or_add_tcPr().append(shd)
+    run._element.get_or_add_rPr().append(shd)
+
+
+def _para_marked(document: Any, text: str, mark: str, fill: str) -> None:
+    """A body paragraph in which every occurrence of ``mark`` is shaded."""
+    paragraph = document.add_paragraph()
+    for index, piece in enumerate(text.split(mark)):
+        if index:
+            run = paragraph.add_run(mark)
+            _set_font(run, FONT_BODY, 10.5)
+            _shade(run, fill)
+        if piece:
+            _set_font(paragraph.add_run(piece), FONT_BODY, 10.5)
+
+
+def _action_line(action: dict[str, Any], number: int | None, topic_titles: list[str]) -> str:
+    """The minutes' next-step sentence plus the review-only 交付物 and 所属议题."""
+    fields = [action_sentence(action, number)]
+    if action["deliverable"]:
+        fields.append(f"交付物：{action['deliverable']}")
+    if action["topic"] is not None:
+        fields.append(f"所属议题：{topic_titles[action['topic']]}")
+    return FIELD_SEPARATOR.join(fields)
 
 
 def _set_borders(table: Any) -> None:
@@ -197,7 +222,7 @@ def _set_borders(table: Any) -> None:
     table._tbl.tblPr.append(borders)
 
 
-def _table(document: Any, columns: list[str], rows: list[list[str]], *, shade_unspecified: bool = False) -> None:
+def _table(document: Any, columns: list[str], rows: list[list[str]]) -> None:
     table = document.add_table(rows=1, cols=len(columns))
     table.style = "Table Grid"
     _set_borders(table)
@@ -207,10 +232,7 @@ def _table(document: Any, columns: list[str], rows: list[list[str]], *, shade_un
     for row in rows:
         cells = table.add_row().cells
         for cell, text in zip(cells, row):
-            value = text or EMPTY_CELL
-            _set_font(cell.paragraphs[0].add_run(value), FONT_BODY, 10.5)
-            if shade_unspecified and value == UNSPECIFIED:
-                _shade(cell, UNSPECIFIED_FILL)
+            _set_font(cell.paragraphs[0].add_run(text or EMPTY_CELL), FONT_BODY, 10.5)
 
 
 def _ids(ids: list[str]) -> str:
@@ -277,11 +299,12 @@ def render_review_docx(document_data: dict[str, Any], sources: dict[str, str], o
 
     _heading(doc, SECTION_TITLES[4])
     titles = [t["title"] for t in review["topics"]]
-    _table(doc, ["序号", "事项", "责任方", "配合方", "时限", "交付物", "所属议题"], [
-        [str(i), a["task"], a["owner"], a["support"], a["due"], a["deliverable"],
-         titles[a["topic"]] if a["topic"] is not None else ""]
-        for i, a in enumerate(review["actions"], start=1)
-    ], shade_unspecified=True)
+    actions = review["actions"]
+    for number, action in enumerate(actions, start=1):
+        line = _action_line(action, number if len(actions) > 1 else None, titles)
+        _para_marked(doc, line, UNSPECIFIED, UNSPECIFIED_FILL)
+    if not actions:
+        _para(doc, "无")
     if review["closure_note"]:
         _para(doc, f"闭环检查：{review['closure_note']}")
     else:
