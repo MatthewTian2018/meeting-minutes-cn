@@ -119,8 +119,8 @@ python3 scripts/package.py --output-dir dist
 
 ## 7. 2.0.0：纪要 + 复盘一次成稿
 
-- **v2 分派**：`build_docx.normalize_document` 遇到整数 `schema_version: 2` 时调用 `normalize_v2_document`，把 `actions_table` 用 `review.actions` 原位展开成普通 `table` 块后交给原 v1 校验（`_normalize_v1`），返回 v1 形状、`schema_version` 为 1 的纪要。`create_document` 会对输入再归一化一次，所以归一化结果必须幂等；`validate_docx` 通过 `load_input` 自动支持 v2，排版与校验规则没有分叉。
-- **`review_schema.py` 不导入 `build_docx`**：后者导入前者来展开任务表，反向导入会循环。文本清洗规则（NFC、去首尾空白、拒绝控制字符）在两处各写一份，修改时要同步。
+- **v2 分派**：`build_docx.normalize_document` 遇到整数 `schema_version: 2` 时调用 `normalize_v2_document`，把 `next_steps` 用 `review.actions` 原位展开成一个 `h1` 和若干 `paragraph` 后交给原 v1 校验（`_normalize_v1`），返回 v1 形状、`schema_version` 为 1 的纪要。展开会让后续块的下标后移，所以 `_relabel` 把 v1 报错里的下标映射回模型写的块。`create_document` 会对输入再归一化一次，所以归一化结果必须幂等；`validate_docx` 通过 `load_input` 自动支持 v2，排版与校验规则没有分叉。
+- **`review_schema.py` 不导入 `build_docx`**：后者导入前者来展开下一步计划，反向导入会循环。文本清洗规则（NFC、去首尾空白、拒绝控制字符）在两处各写一份，修改时要同步。
 - **闭环率由脚本覆盖**：模型给的“决策闭环率”只作参考，`build_review.finalize_review` 用 `compute_closure` 的结果覆盖，并在 stdout 提示。这样同一份事实每次得分一致，评分不随模型措辞漂移；其余四维要求 `score + 扣分合计 = 20`，且每处扣分必须挂能在素材文件中找到的编号。
 - **证据编号**：`prep_transcript.py` 输出的 `P###` 与模型写的 `N/M/U` 编号文件，是 `build_review.py --sources` 的唯一依据来源；只有以编号开头的行才算证据行，标题、空行和缩进行都会被忽略。
 - **清洗安全边界**：填充词只在句首或标点后、且后接逗号（短语类）时删除；同一汉字连续 3 次以上才压缩，避免误删“看看”“谢谢”和否定词。扩充词表时必须同步补测试（`tests/test_prep_transcript.py`）。

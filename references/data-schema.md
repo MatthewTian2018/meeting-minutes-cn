@@ -199,8 +199,8 @@ output/
 ```json
 {
   "schema_version": 2,
-  "minutes": { "title": "关于……的会议纪要", "body": [ { "type": "h1", "text": "任务分工" },
-               { "type": "actions_table", "title": "任务分工表" } ] },
+  "minutes": { "title": "关于……的会议纪要", "body": [ { "type": "paragraph", "text": "……" },
+               { "type": "next_steps" } ] },
   "review": { "...": "见 analysis-guide.md 第 6 节" },
   "gaps": [ { "item": "发文单位全称", "impact": "未加落款", "suggest": "补充后重新生成" } ]
 }
@@ -209,15 +209,16 @@ output/
 | 顶层字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `schema_version` | 是 | 整数 `2` |
-| `minutes` | 是 | 只含 `title`、`body`，规则同第 1—7 节，另增 `actions_table` 块 |
-| `review` | 否 | 完整复盘（字段见 `analysis-guide.md`）；“只要纪要”模式可只写 `{"actions": [...]}`；不需要任务表时可省略 |
+| `minutes` | 是 | 只含 `title`、`body`，规则同第 1—7 节，另增 `next_steps` 块 |
+| `review` | 否 | 完整复盘（字段见 `analysis-guide.md`）；“只要纪要”模式可只写 `{"actions": [...]}`；不需要下一步计划时可省略 |
 | `gaps` | 否 | 待补充清单，每项恰有 `item`、`impact`、`suggest` 三个非空字符串；不进入纪要 |
 
-### `actions_table` 块
+### `next_steps` 块
 
-- 字段只有 `type`、`title`；全文最多一个。
-- 构建时由 `review.actions` 自动展开为普通表格：列为“序号、工作事项、责任单位、配合单位、完成时限”；全部行动项都没有配合单位时省略该列，个别没有的写“—”。
-- 使用 `actions_table` 时 `review.actions` 至少一条，否则报错。正文只写结论与分工概要，任务行不要在正文里逐条重复。
+- 只有 `type` 一个字段；全文最多一个，一般放在各议题之后、附件与落款之前。
+- 构建时由 `review.actions` 展开为一级标题“下一步计划”（自动编号，如“四、下一步计划”），后接每个行动项一段：`1.修复工单导出模块剩余5个缺陷。责任人：研发部　截止时间：2027年1月17日前`。有配合方时在责任人后加“配合人：…”；字段之间用全角空格；只有一项时不编号。
+- 不要再手写“下一步计划”标题，否则报错。使用 `next_steps` 时 `review.actions` 至少一条，否则报错。正文只写结论与分工概要，任务和时限不要在正文里逐条重复。
+- 生成段落里的错误会标为 `minutes.body[n]（next_steps 第 k 条行动项）`，回到 `review.actions` 第 k 条修改。
 - 缺责任方或时限的行动项写 `待明确`（允许的正式文字），不编造。
 
 展开后的纪要与 v1 完全一致，`validate_docx.py --input <v2.json>` 同样逐元素比对。错误信息带 `minutes.`、`review.`、`gaps` 前缀，指明出错位置。

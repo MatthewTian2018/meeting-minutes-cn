@@ -42,7 +42,7 @@ python3 "$SKILL_DIR/scripts/prep_transcript.py" --input <原稿> [<续稿>…] -
 
 **5. 阻断检查。** 只有两类情况先问再生成：会议名称或日期在不同素材中互相矛盾；某项关键结论在逐字稿与笔记中说法相反。问题一次问完，并附建议答案。素材完全不可用时说明原因，请用户补充。其余缺口一律不打断。
 
-**6. 写 JSON。** 一次写出 `<简称>-materials.json`（v2，见 `references/data-schema.md` 第 10 节）。纪要的任务表用 `{"type": "actions_table", "title": "…"}`，任务行不在正文中重复。纪要标题不超过 19 个字，以免折行后单字成行。
+**6. 写 JSON。** 一次写出 `<简称>-materials.json`（v2，见 `references/data-schema.md` 第 10 节）。纪要末尾的下一步计划写 `{"type": "next_steps"}`，脚本据 `review.actions` 生成“下一步计划”标题和逐条“事项。责任人：… 截止时间：…”，正文不再重复这些任务和时限。纪要标题不超过 19 个字，以免折行后单字成行。
 
 **7. 生成与校验。**
 

@@ -36,13 +36,14 @@ except ModuleNotFoundError as exc:  # pragma: no cover - dependency guard
     ) from exc
 
 from font_detection import REQUIRED_FONTS, inspect_required_fonts
-from review_schema import actions_table_block, normalize_gaps, normalize_review
+from review_schema import NEXT_STEPS_HEADING, next_steps_blocks, normalize_gaps, normalize_review
 
 
 SCHEMA_VERSION = 1
 SCHEMA_VERSION_V2 = 2
 V2_TOP_KEYS = {"schema_version", "minutes", "review", "gaps"}
-ACTIONS_TABLE_TYPE = "actions_table"
+NEXT_STEPS_TYPE = "next_steps"
+BODY_INDEX_RE = re.compile(r"^body\[(\d+)\]")
 FONT_TITLE = "方正小标宋简体"
 FONT_HEITI = "黑体"
 FONT_KAI = "楷体_GB2312"
@@ -254,7 +255,7 @@ def normalize_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
     """Validate raw JSON (v1 or v2) and return the normalized minutes document.
 
     For v2 input only the ``minutes`` part is returned, with any
-    ``actions_table`` block already expanded into a plain ``table`` block. It
+    ``next_steps`` block already expanded into an h1 and paragraphs. It
     is a v1-shaped document (``schema_version`` 1), so re-normalizing it, as
     ``create_document`` does, is idempotent and both versions build alike.
     """
@@ -265,7 +266,7 @@ def normalize_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
 
 
 def normalize_v2_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
-    """Validate a v2 document: minutes (v1 shape + actions_table), review, gaps."""
+    """Validate a v2 document: minutes (v1 shape + next_steps), review, gaps."""
     if not isinstance(data, dict):
         return None, ["输入数据顶层必须是 JSON 对象"]
     errors: list[str] = []
@@ -293,39 +294,79 @@ def normalize_v2_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
         errors.append(f"minutes：未知字段 {', '.join(unknown_minutes)}")
 
     body = minutes.get("body")
+    origins: list[str] | None = None
     if isinstance(body, list):
-        body = list(body)
-        positions = [
-            index for index, block in enumerate(body)
-            if isinstance(block, dict) and block.get("type") == ACTIONS_TABLE_TYPE
-        ]
-        if len(positions) > 1:
-            errors.append("minutes.body：actions_table 最多出现一次；全部行动项放在同一张任务表中")
-        for index in positions:
-            block = body[index]
-            extra = sorted(set(block) - {"type", "title"})
-            if extra:
-                errors.append(
-                    f"minutes.body[{index}]：actions_table 只允许 type、title 字段，未知字段 {', '.join(extra)}"
-                )
-            raw_actions = raw_review.get("actions") if isinstance(raw_review, dict) else None
-            if not raw_actions:
-                errors.append(
-                    f"minutes.body[{index}]：actions_table 需要 review.actions 中至少一条行动项"
-                )
-            if review is not None and review["actions"] and not extra:
-                body[index] = actions_table_block(block.get("title"), review["actions"])
-            else:
-                # Keep indexes stable for later error messages; the document is invalid anyway.
-                body[index] = {"type": "paragraph", "text": "任务分工表"}
+        body, origins = _expand_next_steps(body, raw_review, review, errors)
 
     normalized_minutes, minutes_errors = _normalize_v1(
         {"schema_version": SCHEMA_VERSION, "title": minutes.get("title"), "body": body}
     )
-    errors.extend(f"minutes.{error}" for error in minutes_errors)
+    errors.extend(f"minutes.{_relabel(error, origins)}" for error in minutes_errors)
     if errors or normalized_minutes is None:
         return None, errors
     return {"minutes": normalized_minutes, "review": review, "gaps": gaps}, []
+
+
+def _expand_next_steps(
+    body: list[Any], raw_review: Any, review: dict[str, Any] | None, errors: list[str]
+) -> tuple[list[Any], list[str] | None]:
+    """Replace the ``next_steps`` block with its h1 and one paragraph per action.
+
+    Also returns, for every expanded block, the label of the block the model
+    wrote, so later v1 errors point at the JSON rather than the expansion.
+    """
+    positions = [
+        index for index, block in enumerate(body)
+        if isinstance(block, dict) and block.get("type") == NEXT_STEPS_TYPE
+    ]
+    if not positions:
+        return body, None
+    if len(positions) > 1:
+        errors.append("minutes.body：next_steps 最多出现一次；全部行动项都放进同一个“下一步计划”")
+    for index, block in enumerate(body):
+        if (
+            isinstance(block, dict)
+            and block.get("type") in {"h1", "h2", "h3", "h4", "h5"}
+            and isinstance(block.get("text"), str)
+            and block["text"].strip() == NEXT_STEPS_HEADING
+        ):
+            errors.append(
+                f"minutes.body[{index}]：next_steps 会自动生成标题“{NEXT_STEPS_HEADING}”，删除这个同名标题"
+            )
+    raw_actions = raw_review.get("actions") if isinstance(raw_review, dict) else None
+    expanded: list[Any] = []
+    origins: list[str] = []
+    for index, block in enumerate(body):
+        if index not in positions:
+            expanded.append(block)
+            origins.append(f"body[{index}]")
+            continue
+        extra = sorted(set(block) - {"type"})
+        if extra:
+            errors.append(
+                f"minutes.body[{index}]：next_steps 只允许 type 字段，未知字段 {', '.join(extra)}"
+            )
+        if not raw_actions:
+            errors.append(f"minutes.body[{index}]：next_steps 需要 review.actions 中至少一条行动项")
+        if review is not None and review["actions"] and not extra:
+            generated = next_steps_blocks(review["actions"])
+            expanded.extend(generated)
+            origins.append(f"body[{index}]（next_steps 标题）")
+            origins.extend(
+                f"body[{index}]（next_steps 第 {number} 条行动项）" for number in range(1, len(generated))
+            )
+        else:
+            # Keep the document shape (it still has its h1); it is invalid anyway.
+            expanded.append({"type": "h1", "text": NEXT_STEPS_HEADING})
+            origins.append(f"body[{index}]")
+    return expanded, origins
+
+
+def _relabel(error: str, origins: list[str] | None) -> str:
+    match = BODY_INDEX_RE.match(error)
+    if origins is None or match is None or int(match.group(1)) >= len(origins):
+        return error
+    return origins[int(match.group(1))] + error[match.end():]
 
 
 def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:

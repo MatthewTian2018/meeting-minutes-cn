@@ -150,19 +150,22 @@ class NormalizeReviewTests(unittest.TestCase):
         self.assertIn("gaps[0]", "\n".join(errors))
 
 
-class ActionsTableTests(unittest.TestCase):
-    def test_actions_table_block_columns_and_dash(self) -> None:
-        acts = [{"task": "甲", "owner": "A部", "support": "B部", "due": "1月9日前"},
-                {"task": "乙", "owner": "待明确", "support": "", "due": "待明确"}]
-        table = rs.actions_table_block("任务分工表", acts)
-        self.assertEqual(table["type"], "table")
-        self.assertEqual(table["title"], "任务分工表")
-        self.assertEqual(table["columns"], ["序号", "工作事项", "责任单位", "配合单位", "完成时限"])
-        self.assertEqual(table["rows"][1], ["2", "乙", "待明确", "—", "待明确"])
-        self.assertEqual(table["alignments"], ["center", "left", "center", "center", "center"])
-        narrow = rs.actions_table_block("任务分工表", [dict(acts[1])])
-        self.assertEqual(narrow["columns"], ["序号", "工作事项", "责任单位", "完成时限"])
-        self.assertEqual(narrow["alignments"], ["center", "left", "center", "center"])
+class NextStepsTests(unittest.TestCase):
+    def test_next_steps_blocks_heading_and_sentences(self) -> None:
+        acts = [{"task": "甲事项。", "owner": "A部", "support": "B部", "due": "1月9日前"},
+                {"task": "乙事项；", "owner": "待明确", "support": "", "due": "待明确"}]
+        blocks = rs.next_steps_blocks(acts)
+        self.assertEqual(blocks[0], {"type": "h1", "text": "下一步计划"})
+        self.assertEqual(
+            [blk["text"] for blk in blocks[1:]],
+            ["1.甲事项。责任人：A部\u3000配合人：B部\u3000截止时间：1月9日前",
+             "2.乙事项。责任人：待明确\u3000截止时间：待明确"],
+        )
+        self.assertEqual({blk["type"] for blk in blocks[1:]}, {"paragraph"})
+
+    def test_single_action_is_not_numbered(self) -> None:
+        blocks = rs.next_steps_blocks([{"task": "乙事项", "owner": "C部", "support": "", "due": "待明确"}])
+        self.assertEqual(blocks[1]["text"], "乙事项。责任人：C部\u3000截止时间：待明确")
 
 
 class ClosureTests(unittest.TestCase):

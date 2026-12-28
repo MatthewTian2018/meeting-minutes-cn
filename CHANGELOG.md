@@ -10,7 +10,7 @@
 - `scripts/prep_transcript.py`：识别多种常见逐字稿导出格式（标题行、行内时间戳、`名字：正文`、SRT/VTT）；合并同一人的连续发言（无说话人标签的段落不合并），安全删除语气词（不动数字、否定词与“唔同意”这类方言否定），按段编号（`P001`…）；支持同一会议的多个文件按顺序一起清洗，拒绝覆盖原稿。文件头附原始字数与清洗稿字数（含编号前缀，即模型实际读到的量）、时长和各人发言占比。
 - `scripts/review_schema.py`：复盘数据校验，以及按行动项计算决策闭环率（确定性算法）。
 - `scripts/build_review.py`：核对证据编号，生成复盘 DOCX；在 stdout 输出不超过 15 行的对话摘要，供 Agent 原样转述。
-- JSON v2：`minutes`（同 v1）+ `review` + `gaps`；新增 `actions_table` 块，任务分工表由行动项自动生成。
+- JSON v2：`minutes`（同 v1）+ `review` + `gaps`；新增 `next_steps` 块，由行动项自动生成纪要的“下一步计划”：每项一段“事项。责任人：… 截止时间：…”，不再用任务分工表。
 - `references/analysis-guide.md`，以及端到端虚构示例（逐字稿、笔记、清洗稿、v2 JSON、纪要与复盘 DOCX）。
 
 ### 变更（含破坏性）

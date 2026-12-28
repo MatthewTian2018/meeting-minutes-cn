@@ -47,8 +47,7 @@ def v2_document(review: dict | None = None) -> dict:
             "title": "关于上线计划调整的会议纪要",
             "body": [
                 {"type": "paragraph", "text": "会议研究了上线安排。"},
-                {"type": "h1", "text": "任务分工"},
-                {"type": "actions_table", "title": "任务分工表"},
+                {"type": "next_steps"},
             ],
         },
         "review": review if review is not None else full_review(),

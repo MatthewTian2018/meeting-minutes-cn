@@ -2,7 +2,7 @@
 """Data model for the private meeting review (JSON v2 ``review`` and ``gaps``).
 
 Pure functions only. This module deliberately does not import ``build_docx``:
-``build_docx`` imports it to expand ``actions_table`` blocks, so the reverse
+``build_docx`` imports it to expand ``next_steps`` blocks, so the reverse
 import would be circular.
 """
 
@@ -25,8 +25,10 @@ DIMENSION_MAX = 20
 GRADES = ((90, "A", "优秀"), (75, "B", "良好"), (60, "C", "合格"), (0, "D", "低效"))
 UNSPECIFIED = "待明确"
 EVIDENCE_ID_RE = re.compile(r"^[PNMU]\d{2,4}$")
-ACTION_TABLE_COLUMNS = ("序号", "工作事项", "责任单位", "配合单位", "完成时限")
-NO_SUPPORT = "—"
+NEXT_STEPS_HEADING = "下一步计划"
+# Full-width space between 责任人/配合人/截止时间, as in hand-written 公文.
+FIELD_SEPARATOR = "\u3000"
+TASK_TRAILING_PUNCT = "。；;，,.、 \u3000"
 RESEARCH_MEETING = "研讨会"
 BRIEFING_STRENGTH = "听取"
 
@@ -351,20 +353,26 @@ def normalize_gaps(raw: Any) -> tuple[list[dict], list[str]]:
     return (gaps, errors) if not errors else ([], errors)
 
 
-def actions_table_block(title: str, actions: list[dict]) -> dict:
-    """Build a raw v1 ``table`` block for the minutes' task table."""
-    with_support = any(a.get("support") for a in actions)
-    columns = list(ACTION_TABLE_COLUMNS)
-    alignments = ["center", "left", "center", "center", "center"]
-    rows = [
-        [str(i), a["task"], a["owner"], a.get("support") or NO_SUPPORT, a["due"]]
-        for i, a in enumerate(actions, start=1)
+def action_sentence(action: dict, number: int | None = None) -> str:
+    """One next-step line: ``1.事项。责任人：甲　配合人：乙　截止时间：丙``."""
+    fields = [f"责任人：{action['owner']}"]
+    if action.get("support"):
+        fields.append(f"配合人：{action['support']}")
+    fields.append(f"截止时间：{action['due']}")
+    prefix = f"{number}." if number is not None else ""
+    return f"{prefix}{action['task'].rstrip(TASK_TRAILING_PUNCT)}。{FIELD_SEPARATOR.join(fields)}"
+
+
+def next_steps_blocks(actions: list[dict]) -> list[dict]:
+    """Raw v1 blocks for the minutes' 下一步计划: an h1 plus one paragraph per action.
+
+    Items are numbered only when there is more than one.
+    """
+    numbered = len(actions) > 1
+    return [{"type": "h1", "text": NEXT_STEPS_HEADING}] + [
+        {"type": "paragraph", "text": action_sentence(action, index if numbered else None)}
+        for index, action in enumerate(actions, start=1)
     ]
-    if not with_support:
-        drop = columns.index("配合单位")
-        for row in [columns, alignments, *rows]:
-            del row[drop]
-    return {"type": "table", "title": title, "columns": columns, "rows": rows, "alignments": alignments}
 
 
 def _action_problem(action: dict) -> str | None:
