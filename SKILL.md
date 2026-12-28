@@ -33,7 +33,7 @@ metadata:
 **0. 准备。** 运行 `python3 "$SKILL_DIR/scripts/doctor.py"` 判定 A/B/C。逐字稿先清洗，之后只读清洗稿：
 
 ```bash
-python3 "$SKILL_DIR/scripts/prep_transcript.py" --input <原稿> --output <简称>-逐字稿-清洗.txt
+python3 "$SKILL_DIR/scripts/prep_transcript.py" --input <原稿> [<续稿>…] --output <简称>-逐字稿-清洗.txt
 ```
 
 手写笔记照片逐张识读，写成 `<简称>-笔记.txt`，每条一行 `N01 …`（抬头里的会议名称、日期、地点、记录人也单独编一行），看不清的字写 `〔?〕`，不猜；笔记已是编号文字稿时直接使用；无法看图时请用户把要点打字发来。议程、名单等摘要成 `<简称>-其他材料.txt`（`M01`…），用户补充的信息写入 `<简称>-用户补充.txt`（`U01`…）。逐字稿长到超出上下文时，先问用户是否分段处理。

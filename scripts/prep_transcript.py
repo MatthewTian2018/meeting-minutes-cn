@@ -56,11 +56,13 @@ TAG = re.compile(r"<[^>]+>")
 
 _PUNCT = "，。！？、；：,.!?;:…—"
 _BOUNDARY = rf"(?:^|(?<=[{_PUNCT}\s]))"
-INTERJECTION_RE = re.compile(rf"{_BOUNDARY}(?:嗯+|呃+|啊+|哦+|唔+)[{_PUNCT}\s]*")
+# An interjection counts only when it stands alone: "唔同意" (Cantonese "disagree") must survive.
+INTERJECTION_RE = re.compile(rf"{_BOUNDARY}(?:嗯+|呃+|啊+|哦+|唔+)(?=[{_PUNCT}\s]|$)[{_PUNCT}\s]*")
 PHRASE_FILLER_RE = re.compile(
     rf"{_BOUNDARY}(?:对对对|就是说|然后呢|那个|这个|就是|对对)[，,]\s*"
 )
-REPEATED_HAN_RE = re.compile(r"([一-鿿])\1{2,}")
+# Stutters like "我我我" collapse; spoken numbers like "二零零零" must not.
+REPEATED_HAN_RE = re.compile(r"(?![零一二三四五六七八九十百千万亿两幺])([\u4e00-\u9fff])\1{2,}")
 WHITESPACE_RE = re.compile(r"\s+")
 
 
@@ -78,7 +80,7 @@ def read_text_any(path: Path) -> str:
             continue
     else:
         raise PrepError(f"无法识别文件编码（仅支持 UTF-8 或 GB18030）：{path}")
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    return text.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def clean_text(text: str) -> str:
@@ -214,7 +216,12 @@ def _raw_utterances(text: str) -> list[Utterance]:
         "A": sum(1 for line in non_empty if _valid_name(FMT_A.match(line))),
         "D": sum(1 for line in non_empty if _valid_name(FMT_D.match(line))),
     }
-    if counts["D"] * 2 < len(non_empty):
+    # "名字：正文" is also how headings look ("议题一：预算"). Accept it when it covers half
+    # the lines, or a quarter of them with some label repeating (speakers take turns;
+    # headings rarely repeat).
+    labels = [m.group("speaker") for m in map(FMT_D.match, non_empty) if _valid_name(m)]
+    repeats = len(set(labels)) < len(labels)
+    if not (counts["D"] * 2 >= len(non_empty) or (counts["D"] * 4 >= len(non_empty) and repeats)):
         counts["D"] = 0
     best = max(counts, key=lambda key: counts[key])  # ties keep B, C, A, D order
     if counts[best] == 0:
@@ -237,11 +244,24 @@ def parse_transcript(text: str) -> list[Utterance]:
 def merge_consecutive(utts: list[Utterance]) -> list[Utterance]:
     merged: list[Utterance] = []
     for utt in utts:
-        if merged and merged[-1].speaker == utt.speaker:
+        if merged and utt.speaker != UNKNOWN_SPEAKER and merged[-1].speaker == utt.speaker:
             merged[-1].text = f"{merged[-1].text} {utt.text}"
         else:
             merged.append(Utterance(utt.speaker, utt.start, utt.text))
     return merged
+
+
+def _stamp(seconds: int) -> str:
+    return f"[{seconds // 3600:02d}:{seconds % 3600 // 60:02d}]"
+
+
+def _body_lines(paragraphs: list[Utterance]) -> list[str]:
+    width = 3 if len(paragraphs) <= 999 else 4
+    lines = []
+    for index, para in enumerate(paragraphs, start=1):
+        stamp = f" {_stamp(para.start)}" if para.start is not None else ""
+        lines.append(f"P{index:0{width}d}{stamp} {para.speaker}：{para.text}")
+    return lines
 
 
 def _char_count(text: str) -> int:
@@ -258,14 +278,11 @@ def compute_stats(raw_text: str, paragraphs: list[Utterance]) -> dict:
     duration = round((max(starts) - min(starts)) / 60) if len(starts) >= 2 else None
     return {
         "raw_chars": _char_count(raw_text),
-        "clean_chars": total,
+        # What the model actually reads: the numbered lines, prefixes included.
+        "clean_chars": sum(_char_count(line) for line in _body_lines(paragraphs)),
         "duration_min": duration,
         "speakers": [(name, round(count * 100 / total) if total else 0) for name, count in ranked],
     }
-
-
-def _stamp(seconds: int) -> str:
-    return f"[{seconds // 3600:02d}:{seconds % 3600 // 60:02d}]"
 
 
 def render(paragraphs: list[Utterance], stats: dict, *, source_name: str) -> str:
@@ -280,35 +297,38 @@ def render(paragraphs: list[Utterance], stats: dict, *, source_name: str) -> str
         f"# 说话人：{len(stats['speakers'])} 人；发言占比：{shares}",
         "# 格式：P### [时:分] 说话人：内容",
     ]
-    width = 3 if len(paragraphs) <= 999 else 4
-    for index, para in enumerate(paragraphs, start=1):
-        stamp = f" {_stamp(para.start)}" if para.start is not None else ""
-        lines.append(f"P{index:0{width}d}{stamp} {para.speaker}：{para.text}")
+    lines.extend(_body_lines(paragraphs))
     return "\n".join(lines) + "\n"
 
 
-def prep_transcript(input_path: str | Path, output_path: str | Path, *, force: bool = False) -> dict:
-    source = Path(input_path)
+def prep_transcript(
+    input_path: str | Path | list[str | Path], output_path: str | Path, *, force: bool = False
+) -> dict:
+    """Clean one transcript, or several parts of one meeting in order, into one file."""
+    sources = [Path(p) for p in input_path] if isinstance(input_path, (list, tuple)) else [Path(input_path)]
     output = Path(output_path)
-    raw = read_text_any(source)
+    if any(output.resolve() == source.resolve() for source in sources):
+        raise PrepError(f"输出路径不能与输入相同，以免覆盖原始逐字稿：{output}", code=4)
+    raw = "\n\n".join(read_text_any(source) for source in sources)
+    names = "、".join(source.name for source in sources)
     if not raw.strip():
-        raise PrepError(f"输入文件为空：{source}")
+        raise PrepError(f"输入文件为空：{names}")
     paragraphs = merge_consecutive(parse_transcript(raw))
     if not paragraphs:
-        raise PrepError(f"清洗后没有可用内容：{source}")
+        raise PrepError(f"清洗后没有可用内容：{names}")
     if output.exists() and not force:
         raise PrepError(f"输出文件已存在：{output}。请换新路径或使用 --force。", code=4)
     if not output.parent.exists():
         raise PrepError(f"输出目录不存在：{output.parent}", code=4)
     stats = compute_stats(raw, paragraphs)
-    output.write_text(render(paragraphs, stats, source_name=source.name), encoding="utf-8", newline="\n")
+    output.write_text(render(paragraphs, stats, source_name=names), encoding="utf-8", newline="\n")
     return stats
 
 
 def main(argv: list[str] | None = None) -> int:
     configure_console()
     parser = argparse.ArgumentParser(description="清洗会议逐字稿：合并发言、删除语气词、按段编号（P001…）。")
-    parser.add_argument("--input", required=True, help="原始逐字稿（UTF-8 / GB18030 文本、SRT 或 VTT）")
+    parser.add_argument("--input", required=True, nargs="+", help="原始逐字稿（UTF-8 / GB18030 文本、SRT 或 VTT）；同一会议分成多个文件时按顺序全部列出")
     parser.add_argument("--output", required=True, help="清洗稿输出路径（目录需已存在）")
     parser.add_argument("--force", action="store_true", help="允许覆盖已存在的输出文件")
     args = parser.parse_args(argv)

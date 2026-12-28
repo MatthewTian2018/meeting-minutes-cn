@@ -708,7 +708,8 @@ class ExamplePipelineTests(unittest.TestCase):
 
         raw = p.read_text_any(self.EXAMPLES / "fictional-transcript.txt")
         stats = p.compute_stats(raw, p.merge_consecutive(p.parse_transcript(raw)))
-        self.assertLessEqual(stats["clean_chars"], stats["raw_chars"] * 0.8)
+        # clean_chars counts the whole numbered body the model reads, prefixes included.
+        self.assertLess(stats["clean_chars"], stats["raw_chars"])
         self.assertEqual(len(stats["speakers"]), 4)
         self.assertIsNotNone(stats["duration_min"])
 
@@ -720,6 +721,16 @@ class ExamplePipelineTests(unittest.TestCase):
             p.prep_transcript(self.EXAMPLES / "fictional-transcript.txt", out)
             expected = (self.EXAMPLES / "fictional-transcript-cleaned.txt").read_bytes()
             self.assertEqual(out.read_bytes(), expected.replace(b"\r\n", b"\n"))
+
+    def test_example_minutes_body_does_not_repeat_task_table(self) -> None:
+        data = json.loads((self.EXAMPLES / "fictional-meeting-v2.json").read_text(encoding="utf-8"))
+        paragraphs = [blk["text"] for blk in data["minutes"]["body"] if blk["type"] == "paragraph"]
+        for action in data["review"]["actions"]:
+            if action["due"] == "待明确":
+                continue
+            date_only = action["due"].removesuffix("前")
+            repeated = [t for t in paragraphs if action["owner"] in t and date_only in t]
+            self.assertEqual(repeated, [], action["task"])
 
     def test_example_v2_builds_validates_and_reviews(self) -> None:
         import build_review as br

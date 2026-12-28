@@ -100,6 +100,45 @@ class ParseTests(unittest.TestCase):
                     self.assertEqual(p.parse_transcript(p.read_text_any(path)), expected)
 
 
+class PipelineTests(unittest.TestCase):
+    """Review fixes: run parse + merge together, the way prep_transcript does."""
+
+    def pipeline(self, text: str) -> list:
+        return p.merge_consecutive(p.parse_transcript(text))
+
+    def test_unlabelled_paragraphs_are_never_merged(self) -> None:
+        paras = self.pipeline("第一段讨论预算。\n\n第二段讨论人员。\n\n第三段讨论时间。")
+        self.assertEqual(len(paras), 3)
+
+    def test_unlabelled_srt_keeps_one_paragraph_per_cue_with_times(self) -> None:
+        srt = "".join(
+            f"{i}\n00:0{i}:00,000 --> 00:0{i}:05,000\n第{i}句内容\n\n" for i in range(1, 4)
+        )
+        paras = self.pipeline(srt)
+        self.assertEqual([u.start for u in paras], [60, 120, 180])
+
+    def test_multiline_turns_still_detect_inline_speakers(self) -> None:
+        text = (
+            "张三：今天讨论预算。\n第一，研发预算 120 万。\n第二，市场预算 80 万。\n第三，不能超支。\n"
+            "李四：我不同意市场预算。\n理由有两点。\n一是投放效果差。\n二是渠道没谈好。\n"
+            "张三：那就搁置市场预算。"
+        )
+        paras = self.pipeline(text)
+        self.assertEqual([u.speaker for u in paras], ["张三", "李四", "张三"])
+        self.assertIn("第三，不能超支。", paras[0].text)
+
+    def test_headings_alone_do_not_trigger_speaker_format(self) -> None:
+        text = "议题一：预算。\n大家讨论了很久。\n没有结论。\n还要再议。\n议题二：人员。\n同意招聘。\n下周落实。\n人力负责。"
+        self.assertEqual({u.speaker for u in self.pipeline(text)}, {"?"})
+
+    def test_cantonese_negation_and_spoken_numbers_survive(self) -> None:
+        self.assertEqual(p.clean_text("唔同意这个方案。"), "唔同意这个方案。")
+        self.assertEqual(p.clean_text("唔得。"), "唔得。")
+        self.assertEqual(p.clean_text("唔，我再想想。"), "我再想想。")
+        self.assertEqual(p.clean_text("预算二零零零万，编号一零零零号。"), "预算二零零零万，编号一零零零号。")
+        self.assertEqual(p.clean_text("我我我先说。"), "我先说。")
+
+
 class RenderTests(unittest.TestCase):
     def test_render_ids_timestamps_and_stats_header(self) -> None:
         paras = [p.Utterance("张三", 3725, "开始。"), p.Utterance("李四", None, "好。")]
@@ -123,7 +162,9 @@ class RenderTests(unittest.TestCase):
         stats = p.compute_stats("原文一二三四五六七八九十", paras)
         self.assertEqual(stats["duration_min"], 60)
         self.assertEqual(stats["speakers"], [("张三", 80), ("李四", 20)])
-        self.assertEqual(stats["clean_chars"], 10)
+        rendered = p.render(paras, stats, source_name="raw.txt")
+        body = [line for line in rendered.splitlines() if line.startswith("P")]
+        self.assertEqual(stats["clean_chars"], sum(1 for line in body for ch in line if not ch.isspace()))
         self.assertIsNone(p.compute_stats("x", [p.Utterance("甲", None, "好")])["duration_min"])
 
 
@@ -149,6 +190,30 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(
                     p.main(["--input", str(raw), "--output", str(out), "--force"]), 0
                 )
+
+    def test_refuses_to_overwrite_its_input(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            raw = Path(td) / "raw.txt"
+            raw.write_text("张三：开始。\n", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = p.main(["--input", str(raw), "--output", str(raw), "--force"])
+            self.assertEqual(code, 4)
+            self.assertEqual(raw.read_text(encoding="utf-8"), "张三：开始。\n")
+
+    def test_multiple_inputs_are_cleaned_as_one_meeting(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            part1 = Path(td) / "part1.txt"
+            part2 = Path(td) / "part2.txt"
+            part1.write_text("张三：上半场。\n李四：好。\n", encoding="utf-8")
+            part2.write_bytes("张三：下半场。\n".encode("utf-8-sig"))
+            out = Path(td) / "clean.txt"
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = p.main(["--input", str(part1), str(part2), "--output", str(out)])
+            self.assertEqual(code, 0)
+            lines = [l for l in out.read_text(encoding="utf-8").splitlines() if l.startswith("P")]
+            self.assertEqual(len(lines), 3)
+            self.assertTrue(lines[2].startswith("P003 张三："))
+            self.assertNotIn("\ufeff", out.read_text(encoding="utf-8"))
 
     def test_cli_output_works_with_legacy_windows_encoding(self) -> None:
         with tempfile.TemporaryDirectory() as td:
