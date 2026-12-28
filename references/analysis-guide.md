@@ -43,10 +43,10 @@ SOP 第 1—4 步读本文。目标：先弄清会议为什么开、要达成什
 - `consensus`：两方以上明确认同，或主持人或决策层确认后无人反对。
 - `disagreements`：争议点、各方立场与持有人；`status` 取 `已裁决`（`resolved_by` 写裁决人）、`搁置`、`待上报`、`待进一步论证`。
 - `decisions`：可有多条，`strength` 严格按素材取 `决定`、`审议通过`、`原则同意`、`要求`、`听取`、`讨论未定`，不升级（阶梯见 `content-guide.md` 第 4 节）。没形成结论时写空数组。
-- `only_in_notes`：结论只见于笔记、逐字稿里没有（常见于会后补记或领导定调）时为 `true`。
+- `only_in_notes`：结论只见于笔记、逐字稿里没有（常见于会后补记或领导定调）时为 `true`。这类结论与其他议题无关时单独成一个议题。
 - **冲突处理**：数字与原话以逐字稿为准；笔记独有的结论可以写，但要标 `only_in_notes`。
 
-行动项（`actions[]`）：`task` 写“动词 + 对象 + 结果”；缺 `owner` 或 `due` 时写 `待明确`，不把“尽快”改成具体日期；`topic` 写所属议题下标（从 0 开始），与具体议题无关时写 `null`。
+行动项（`actions[]`）：`task` 写“动词 + 对象 + 结果”；`owner`、`support` 写部门或岗位（素材给出姓名时可写姓名）；没有配合方或交付物时写空字符串 `""`；按相对条件给出的时限（如“与测试报告一并提交”）可换算成日期，并在 `gaps` 里注明是推定的；缺 `owner` 或 `due` 时写 `待明确`，不把“尽快”改成具体日期；`topic` 写所属议题下标（从 0 开始），与具体议题无关时写 `null`。
 
 ## 4. 评分（五维 × 20 分）
 
@@ -71,15 +71,17 @@ SOP 第 1—4 步读本文。目标：先弄清会议为什么开、要达成什
 - 开头交代会议要素与召开目的，素材有什么写什么。
 - 按议题组织，首句给结论，再写条件、分工、时限。
 - 分歧只写“会议对……存在不同意见，经研究……/要求进一步论证……”，不点名个人立场，不写评分。
-- 任务汇总为 `actions_table`；`condensed` 中值得让读者知道的内容，在纪要里用一句话带过。
+- 正文写结论和分工概要（谁牵头做什么），具体任务、时限只放在 `actions_table` 里，不逐条重复。
+- `condensed` 中值得让读者知道的内容，在纪要里用一句话带过；与议题无关的闲聊也记入 `condensed`，`one_line` 写“与议题无关，未写入纪要”。
+- `gaps` 每项的 `item` 以“缺失：”“推断：”或“删减：”开头，区分事实缺失、措辞推断和主动删减。
 
 ## 6. `review` 字段一览
 
 ```text
-meeting: name, date|null, duration_min|null, type, type_basis, trigger, expected_outcome, actual_outcome, evidence[]
-participants[]: name, title, tier, tier_basis, focus, evidence[]
+meeting: name, date（“YYYY年M月D日”）|null, duration_min|null, type, type_basis（明示|推断）, trigger, expected_outcome, actual_outcome, evidence[]
+participants[]: name, title, tier, tier_basis（明示|推断）, focus, evidence[]
 tier_focus: { 决策层|管理层|执行层|外部: 文字 }
-topics[]: title, importance, evidence[], consensus[], disagreements[], decisions[], only_in_notes
+topics[]: title, importance, evidence[], consensus[]（字符串数组）, disagreements[], decisions[], only_in_notes
   disagreements[]: point, positions[{who, view}], status, resolved_by|null, evidence[]
   decisions[]: text, strength, evidence[]
 actions[]: task, owner, support(可空), due, deliverable(可空), topic|null, evidence[]
@@ -88,4 +90,4 @@ scores[5]: dimension（按“目标明确度、讨论聚焦度、决策闭环率
 verdict; suggestions[1—3]
 ```
 
-所有字段都必填，未知字段会被拒绝；`evidence` 至少一个编号。完整示例见 `examples/fictional-meeting-v2.json`。
+所有字段都必填，未知字段会被拒绝；`evidence` 至少一个编号。“决策闭环率”的 `score` 可照自己的判断填写，`deductions` 写空数组 `[]`，脚本会重算并补上扣分说明。完整示例见 `examples/fictional-meeting-v2.json`。

@@ -58,6 +58,7 @@ UNSPECIFIED_FILL = "FFF2CC"
 FONT_BODY = "宋体"
 FONT_HEADING = "黑体"
 EMPTY_CELL = "—"
+TRAILING_PUNCT = "。；;.，, "
 MAX_KEY_CONCLUSIONS = 3
 MAX_GAPS_IN_SUMMARY = 3
 
@@ -268,7 +269,9 @@ def render_review_docx(document_data: dict[str, Any], sources: dict[str, str], o
         if topic["consensus"]:
             _para(doc, "共识：" + "；".join(topic["consensus"]))
         for item in topic["disagreements"]:
-            views = "；".join(f"{pos['who']}：{pos['view']}" for pos in item["positions"])
+            views = "；".join(
+                f"{pos['who']}：{pos['view'].rstrip(TRAILING_PUNCT)}" for pos in item["positions"]
+            )
             resolver = f"，裁决人：{item['resolved_by']}" if item["resolved_by"] else ""
             _para(doc, f"分歧：{item['point']}——{views}（处理：{item['status']}{resolver}）")
 

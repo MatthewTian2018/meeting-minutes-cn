@@ -191,6 +191,17 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(shaded)
         self.assertTrue(all(shaded))
 
+    def test_disagreement_positions_do_not_double_punctuate(self) -> None:
+        review = full_review()
+        review["topics"][0]["disagreements"][0]["positions"] = [
+            {"who": "李某", "view": "压缩测试。"}, {"who": "陈某", "view": "不能压缩；"}]
+        with tempfile.TemporaryDirectory() as td:
+            fx = Fixture(td, v2_document(review))
+            br.build_review(fx.json, fx.sources, fx.out)
+            texts = [p.text for p in Document(str(fx.out)).paragraphs]
+        line = next(t for t in texts if t.startswith("分歧："))
+        self.assertIn("李某：压缩测试；陈某：不能压缩（处理", line)
+
     def test_summary_lines_format_and_limit(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             fx = Fixture(td)

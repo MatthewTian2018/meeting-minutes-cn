@@ -217,7 +217,7 @@ output/
 
 - 字段只有 `type`、`title`；全文最多一个。
 - 构建时由 `review.actions` 自动展开为普通表格：列为“序号、工作事项、责任单位、配合单位、完成时限”；全部行动项都没有配合单位时省略该列，个别没有的写“—”。
-- 使用 `actions_table` 时 `review.actions` 至少一条，否则报错。任务不要在正文里再写一遍。
+- 使用 `actions_table` 时 `review.actions` 至少一条，否则报错。正文只写结论与分工概要，任务行不要在正文里逐条重复。
 - 缺责任方或时限的行动项写 `待明确`（允许的正式文字），不编造。
 
 展开后的纪要与 v1 完全一致，`validate_docx.py --input <v2.json>` 同样逐元素比对。错误信息带 `minutes.`、`review.`、`gaps` 前缀，指明出错位置。
