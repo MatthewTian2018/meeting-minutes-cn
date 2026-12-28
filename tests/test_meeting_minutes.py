@@ -700,6 +700,45 @@ def write_synthetic_font(path: Path, names: list[str]) -> None:
     path.write_bytes(header + directory + table)
 
 
+class ExamplePipelineTests(unittest.TestCase):
+    EXAMPLES = ROOT / "examples"
+
+    def test_example_transcript_compresses_at_least_20_percent(self) -> None:
+        import prep_transcript as p
+
+        raw = p.read_text_any(self.EXAMPLES / "fictional-transcript.txt")
+        stats = p.compute_stats(raw, p.merge_consecutive(p.parse_transcript(raw)))
+        self.assertLessEqual(stats["clean_chars"], stats["raw_chars"] * 0.8)
+        self.assertEqual(len(stats["speakers"]), 4)
+        self.assertIsNotNone(stats["duration_min"])
+
+    def test_example_cleaned_file_is_current(self) -> None:
+        import prep_transcript as p
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "cleaned.txt"
+            p.prep_transcript(self.EXAMPLES / "fictional-transcript.txt", out)
+            expected = (self.EXAMPLES / "fictional-transcript-cleaned.txt").read_bytes()
+            self.assertEqual(out.read_bytes(), expected.replace(b"\r\n", b"\n"))
+
+    def test_example_v2_builds_validates_and_reviews(self) -> None:
+        import build_review as br
+
+        source = self.EXAMPLES / "fictional-meeting-v2.json"
+        with tempfile.TemporaryDirectory() as td:
+            minutes = Path(td) / "minutes.docx"
+            b.build_docx(source, minutes, skip_font_check=True)
+            result = v.validate_docx(minutes, input_path=source)
+            self.assertTrue(result["ok"], "\n".join(result["errors"]))
+            lines = br.build_review(
+                source,
+                [self.EXAMPLES / "fictional-transcript-cleaned.txt", self.EXAMPLES / "fictional-notes.txt"],
+                Path(td) / "review.docx",
+            )
+        self.assertTrue(lines[0].startswith("【会议复盘】"))
+        self.assertIn("总分", lines[0])
+
+
 class FontDetectionTests(unittest.TestCase):
     def test_direct_sfnt_scan_finds_all_five_without_fontconfig(self) -> None:
         with tempfile.TemporaryDirectory() as td:
