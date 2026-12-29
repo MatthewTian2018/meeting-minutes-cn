@@ -4,14 +4,14 @@
 
 - 仓库：<https://github.com/MatthewTian2018/meeting-minutes-cn>
 - 许可证：Apache License 2.0（见 [LICENSE](LICENSE)）
-- 当前版本：2.0.0 候选版（各平台真实导入与上架状态见[兼容性说明](references/compatibility.md)）
+- 当前版本为 [v2.0.1](https://github.com/MatthewTian2018/meeting-minutes-cn/releases/tag/v2.0.1)。下载渠道包前请查看[兼容性说明](references/compatibility.md)。
 - 适用范围：中文正式会议纪要；**不包含**逐字转写、红头文件/OA 流转、电子印章或扫描签名
 
 ## 核心特点
 
 - **事实约束**：区分已确认事实、解释性措辞与素材缺口；不把“讨论过/建议”升级为“会议决定”。
 - **一次成稿**：只在会议名称/日期矛盾、关键结论前后矛盾时先问；其余缺口写“待明确”或列入待补充清单，不打断。
-- **两份产物**：纪要只写结论、分工与时限，可原样分发；评分、个人立场与改进建议只进《会议复盘（内部）》。
+- **会议纪要**写明结论、分工与时限，末尾列出记录、审核、参会、主送和抄送。评分、个人立场与改进建议只写入**《会议复盘（内部）》**。
 - **倒推分析与评分**：会议类型、召开原因、预期效果、角色分层；目标明确度、讨论聚焦度、决策闭环率、拍板/共识、时间效率五维打分，每处扣分挂原文编号，闭环率由脚本按行动项计算。
 - **省 token**：`SKILL.md` 正文从约 16KB 减到约 5KB，分析方法按需读取；正文只由模型写一次，摘要由脚本输出；引用原文用段落编号而不是抄写。`prep_transcript.py` 删除语气词、合并连续发言并编号——编号前缀本身也占字数，虚构示例按模型实际读到的文件计只少 3%，语气词越多的真实录音转写省得越多。
 - **确定性版式**：五级自动编号、正文括号注释、表格、附件、落款、奇偶页页码；不依赖手工空格或隐藏字符排版。
@@ -142,9 +142,9 @@ python3 scripts/package.py --output-dir dist    # 生成三端 ZIP、可检查�
 
 脚本会检查版本/许可证/作者一致性、核心文件是否齐全、图标尺寸、是否混入 `output/`、缓存或个人路径、ZIP 内目录层级与 CRC；ZIP 使用固定时间戳和权限，同一 Python/zlib 环境中重复构建可复现，不同运行库版本不承诺逐字节相同。产物包括：
 
-- `dist/claude/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.0-claude.zip`
-- `dist/workbuddy/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.0-workbuddy.zip`
-- `dist/chatgpt-plugin/` 与 `meeting-minutes-cn-2.0.0-codex-plugin.zip`
+- `dist/claude/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.1-claude.zip`
+- `dist/workbuddy/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.1-workbuddy.zip`
+- `dist/chatgpt-plugin/` 与 `meeting-minutes-cn-2.0.1-codex-plugin.zip`
 - `dist/release-manifest.json`（三个 ZIP 的大小、文件数、SHA-256）
 
 脚本**不连接、不上传、不提交任何平台**。
@@ -204,13 +204,13 @@ Agent 会按 [SKILL.md](SKILL.md)：
 
 ## 当前验证记录
 
-- 单元测试：**116 项全部通过**（v2.0.0 新增逐字稿清洗、复盘数据与闭环率、复盘生成、v2 纪要与端到端示例测试）；在 macOS 与 Python 3.12 运行，其中包含用 CRLF 模拟 Windows 检出、验证跨换行打包结果一致，以及强制 cp1252 控制台编码运行打包 CLI 的回归测试。
-- 环境：macOS，Python 3.12.14 + `python-docx==1.2.0`；`doctor.py` 为 C 级；fontconfig 与无 fontconfig 直接扫描两条路径均验证；缺依赖解释器被正确判为 A 级。
+- 本地 **127 项测试全部通过**，覆盖文末五项生成与校验、旧稿兼容、纪要与复盘示例、Windows 换行和 cp1252 控制台输出。
+- 在 macOS、Python 3.12 和 `python-docx==1.2.0` 环境下，`doctor.py` 检测结果为 C 级。
 - 字体：本机已安装五款规范字体；示例构建与结构/版式校验通过。
-- 发布包：`package.py --check` 通过（31 个核心文件）；三端候选 ZIP、可检查目录与 `release-manifest.json` 已本地生成，ZIP CRC、元数据隔离、不可变哈希与重复构建均经测试。**仍只是候选包，未上传平台。**
+- `package.py --check` 校验了 31 个核心文件。三个渠道 ZIP 均经过 CRC、元数据隔离和可重复构建测试。下载后可用 `release-manifest.json` 核对文件大小和 SHA-256。
 - CI：工作流覆盖 Ubuntu/macOS/Windows 与 Python 3.10/3.12 共六个组合，每次推送自动执行测试、元数据校验、候选包构建和产物上传，运行结果见仓库 Actions 页面。两个 macOS 组合使用 GitHub 官方 Intel 标签 `macos-26-intel`，避免公共 arm64 runner 容量不足导致任务未启动即被取消；Apple Silicon 由本机 macOS 验证补充。v1.1.0 推送验证中暴露的 Windows CRLF 检出与 cp1252 控制台输出兼容问题，已通过规范化输入/产物换行和命令行输出 UTF-8 守卫修复，并加入回归测试；自动化结果不等同于真实 Windows 字体或 Word/WPS 渲染验收。
 - 渲染：v1.0.0 的完全虚构示例仅做了 macOS Quick Look **首页**目视检查（见 `examples/fictional-meeting-preview.png`），它不显示真实分页页脚；此前的 Word 自动导出尝试超时，**真实 Word/WPS 多页、表格跨页、附件/落款与奇偶页页码验收仍未完成**。
-- 平台：DSH 已识别旧版技能；WorkBuddy、Claude、ChatGPT/Codex 仅生成并校验了候选包，**尚未实机导入、未提交审核、未上架**。
+- GitHub Release 提供下载。各平台的导入、审核和上架状态需分别确认，详见[兼容性说明](references/compatibility.md)。
 - 示例声明：“星海科技有限公司”等均为完全虚构，只作结构和流程演示。
 
 ## 常见问题

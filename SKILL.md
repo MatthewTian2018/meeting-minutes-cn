@@ -4,7 +4,7 @@ description: 把会议逐字稿、手写笔记（照片）、议程等素材一�
 license: Apache-2.0
 compatibility: 需 Python ≥3.10、python-docx 1.2.0；正式纪要还需五款指定中文字体。缺 Python 时可只输出 v2 JSON 与摘要。版式已在 macOS 验证；Windows/Linux 尚未完成实机导入与 Word/WPS 渲染验收。
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
   author: Matthew Tian
 ---
 

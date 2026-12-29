@@ -116,7 +116,7 @@ python3 scripts/package.py --output-dir dist
   - `dist/claude/meeting-minutes-cn/` 与 `...-claude.zip`：ZIP 根保持同名文件夹，供 Claude 技能上传/目录安装；未实机导入。
   - `dist/workbuddy/meeting-minutes-cn/` 与 `...-workbuddy.zip`：仅该变体替换 frontmatter 的 WorkBuddy 展示字段；上传入口与开放平台审核以目标页面为准，未实机导入、未上架。
   - `dist/chatgpt-plugin/` 与 `...-codex-plugin.zip`：根为 `plugin.json`、`skills/meeting-minutes-cn/`、`assets/`、README/LICENSE/PRIVACY/TERMS；无服务连接。Plan 对齐 Agent Plugins schema 1.0.0 与 OpenAI `extensions.com.openai.interface`；未在 Codex 本地源或 ChatGPT 真机测试、未提交审核。
-- **版本与哈希**：`release.json`、通用 SKILL 的 `metadata.version/author`、WorkBuddy 变体、插件 `plugin.json`、ZIP 名、`release-manifest.json` 必须一致。本轮仅准备 v2.0.0 候选版本和本地包，不自动推送 Git 或平台发布；测试的最终计数、平台支持状态与真实验收记录以仓库文档和运行结果为准。
+- **发布前核对版本与哈希**。确认 `release.json`、通用 SKILL 的 `metadata.version/author`、WorkBuddy 变体、插件 `plugin.json`、ZIP 名和 `release-manifest.json` 一致。GitHub Release 应附上该标签构建的三个 ZIP 和校验清单。发布后下载附件并逐一核对 SHA-256。
 
 ## 7. 2.0.0：纪要 + 复盘一次成稿
 
