@@ -17,3 +17,7 @@
 本目录版仅含技能说明、参考资料和虚构文本。由 Claude 根据资料整理和计算评分，文档创建取决于宿主能力。若无法生成 Word，则提供可复制的文稿。目录版不提供完整版的脚本清洗、字体检测、自动排版、确定性计分或逐项校验。请人工复核分数、事实和分页。
 
 处理材料前请阅读 [隐私说明](PRIVACY.md)、[使用条款](TERMS.md) 和 [许可证](LICENSE)。
+
+## Using the directory edition
+
+Attach a Chinese transcript and your notes, then ask Claude to draft minutes and a separate private review. Check the owners and deadlines before sharing the minutes. Keep the scored review private. This edition needs no setup and includes no scripts. Word export depends on your Claude environment. Please check fonts, page layout, calculations and source references manually.
