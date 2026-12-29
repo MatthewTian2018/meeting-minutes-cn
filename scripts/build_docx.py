@@ -43,6 +43,15 @@ SCHEMA_VERSION = 1
 SCHEMA_VERSION_V2 = 2
 V2_TOP_KEYS = {"schema_version", "minutes", "review", "gaps"}
 NEXT_STEPS_TYPE = "next_steps"
+CLOSING_FIELDS = {
+    "recorder": "记录",
+    "reviewer": "审核",
+    "attendees": "参会",
+    "to": "主送",
+    "cc": "抄送",
+}
+CLOSING_PREFIX = re.compile(r"^(" + "|".join(CLOSING_FIELDS.values()) + r")\s*[：:]")
+CLOSING_LINE_PT = 28.0
 BODY_INDEX_RE = re.compile(r"^body\[(\d+)\]")
 FONT_TITLE = "方正小标宋简体"
 FONT_HEITI = "黑体"
@@ -86,6 +95,7 @@ STYLE_NAMES = {
     "attachments_first": "MM Attachment First",
     "attachments_rest": "MM Attachment Rest",
     "signature": "MM Signature",
+    "closing": "MM Closing",
 }
 ALLOWED_ROLES = set(STYLE_NAMES)
 ALLOWED_TYPES = {
@@ -289,7 +299,7 @@ def normalize_v2_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
     if not isinstance(minutes, dict):
         errors.append("minutes：必须是包含 title 与 body 的对象")
         return None, errors
-    unknown_minutes = sorted(set(minutes) - {"title", "body"})
+    unknown_minutes = sorted(set(minutes) - {"title", "body", "closing"})
     if unknown_minutes:
         errors.append(f"minutes：未知字段 {', '.join(unknown_minutes)}")
 
@@ -298,9 +308,12 @@ def normalize_v2_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
     if isinstance(body, list):
         body, origins = _expand_next_steps(body, raw_review, review, errors)
 
-    normalized_minutes, minutes_errors = _normalize_v1(
-        {"schema_version": SCHEMA_VERSION, "title": minutes.get("title"), "body": body}
-    )
+    normalized_minutes, minutes_errors = _normalize_v1({
+        "schema_version": SCHEMA_VERSION,
+        "title": minutes.get("title"),
+        "body": body,
+        "closing": minutes.get("closing", {}),
+    })
     errors.extend(f"minutes.{_relabel(error, origins)}" for error in minutes_errors)
     if errors or normalized_minutes is None:
         return None, errors
@@ -369,13 +382,56 @@ def _relabel(error: str, origins: list[str] | None) -> str:
     return origins[int(match.group(1))] + error[match.end():]
 
 
+def _normalize_closing(raw: Any, blocks: list[dict[str, Any]], errors: list[str]) -> dict[str, str]:
+    """Collect final roster lines from legacy drafts and normalize explicit fields."""
+    if not isinstance(raw, dict):
+        errors.append("closing：必须是对象")
+        raw = {}
+    unknown = sorted(set(raw) - CLOSING_FIELDS.keys())
+    if unknown:
+        errors.append(f"closing：未知字段 {', '.join(unknown)}")
+    values = dict(raw)
+    by_label = {label: key for key, label in CLOSING_FIELDS.items()}
+    # Legacy drafts sometimes put the roster just before attachments or the signature.
+    for index in reversed(range(len(blocks))):
+        block = blocks[index]
+        if block["type"] in {"attachments", "signature"}:
+            continue
+        if block["type"] != "paragraph":
+            break
+        text = block["text"]
+        prefix = CLOSING_PREFIX.match(text)
+        if not prefix:
+            break
+        key = by_label[prefix[1]]
+        if key in values:
+            errors.append(f"closing.{key}：文末“{prefix[1]}”重复填写，请只保留一处")
+        values[key] = text[prefix.end():]
+        blocks.pop(index)
+
+    closing = {}
+    for key in CLOSING_FIELDS:
+        path = f"closing.{key}"
+        value = values.get(key, "待明确")
+        if isinstance(value, list):
+            if not value:
+                errors.append(f"{path}：名单不能为空，未知时请写“待明确”")
+            names = [_clean_single_line(name, f"{path}[{i}]", errors) for i, name in enumerate(value)]
+        else:
+            names = [_clean_single_line(value, path, errors)]
+        if any(CLOSING_PREFIX.match(name) for name in names):
+            errors.append(f"{path}：只填写内容，文末标签由脚本生成")
+        closing[key] = "、".join(names)
+    return closing
+
+
 def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
-    """Validate a v1 minutes document (``schema_version``, ``title``, ``body``)."""
+    """Validate a v1 minutes document, including its optional closing data."""
     errors: list[str] = []
     if not isinstance(data, dict):
         return None, ["输入数据顶层必须是 JSON 对象"]
 
-    allowed_top = {"schema_version", "title", "body"}
+    allowed_top = {"schema_version", "title", "body", "closing"}
     unknown = sorted(set(data) - allowed_top)
     if unknown:
         errors.append(f"顶层存在未知字段：{', '.join(unknown)}")
@@ -392,8 +448,6 @@ def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
     elif len(raw_body) > 1000:
         errors.append("body：块数量超过 1000，请拆分或精简")
 
-    attachments_indices: list[int] = []
-    paragraph_count = 0
     h1_count = 0
 
     for index, raw in enumerate(raw_body):
@@ -416,8 +470,6 @@ def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
                 errors.append(
                     f"{base}.text：标题不要手写编号（如“一、”“（一）”“1.”）；编号由生成器自动添加"
                 )
-            if block_type == "paragraph":
-                paragraph_count += 1
             if block_type == "h1":
                 h1_count += 1
             blocks.append({"type": block_type, "text": text})
@@ -505,7 +557,6 @@ def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
                             f"{base}.items[{item_index}]：附件名称不要手写编号；编号由生成器自动添加"
                         )
                     items.append(item_text)
-            attachments_indices.append(index)
             blocks.append({"type": "attachments", "items": items})
             continue
 
@@ -528,11 +579,13 @@ def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
         return None, errors
 
     # Structural rules.
-    if paragraph_count < 1:
+    closing = _normalize_closing(data.get("closing", {}), blocks, errors)
+    if not any(block["type"] == "paragraph" for block in blocks):
         errors.append("body：至少需要一个普通段落 paragraph（例如会议概况或议定事项正文）")
     if h1_count < 1:
         errors.append("body：至少需要一个一级标题 h1，按议题或事项组织正文")
 
+    attachments_indices = [i for i, block in enumerate(blocks) if block["type"] == "attachments"]
     if len(attachments_indices) > 1:
         errors.append("body：附件块 attachments 只能出现一次；所有附件名称放在同一个 items 数组中")
     if attachments_indices:
@@ -574,6 +627,7 @@ def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
         "schema_version": SCHEMA_VERSION,
         "title": title,
         "body": blocks,
+        "closing": closing,
     }
     return (None, errors) if errors else (normalized, [])
 
@@ -848,7 +902,7 @@ def _role_format(role: str) -> dict[str, Any]:
         return {**common, "keep_with_next": True}
     if role == "h5":
         return {**common, "keep_with_next": True}
-    if role == "paragraph":
+    if role in {"paragraph", "closing"}:
         return common
     if role == "table_caption":
         return {
@@ -907,7 +961,9 @@ def _setup_styles(doc: Any, line_spacing_pt: float) -> None:
         spec = _role_format(role)
         _set_style_font(style, spec["font"], spec["size"], spec["bold"])
         style.paragraph_format.alignment = spec["alignment"]
-        if role == "table_text":
+        if role == "closing":
+            _set_paragraph_spacing(style.paragraph_format, CLOSING_LINE_PT)
+        elif role == "table_text":
             _set_paragraph_spacing(style.paragraph_format, line_spacing_pt, single=True)
         else:
             before = 0.0
@@ -1269,6 +1325,18 @@ def _add_signature(doc: Any, block: dict[str, Any], line_spacing_pt: float) -> N
         _add_run(p, line, FONT_FANGSONG, BODY_SIZE_PT)
 
 
+def _add_closing(doc: Any, closing: dict[str, str]) -> None:
+    for i, (key, label) in enumerate(CLOSING_FIELDS.items()):
+        p = _new_paragraph(
+            doc, "closing", CLOSING_LINE_PT,
+            space_before_pt=2 * CLOSING_LINE_PT if i == 0 else 0,
+        )
+        p.paragraph_format.keep_together = True
+        p.paragraph_format.keep_with_next = i < len(CLOSING_FIELDS) - 1
+        _add_run(p, label + "：", FONT_HEITI, BODY_SIZE_PT)
+        _add_run(p, closing[key], FONT_FANGSONG, BODY_SIZE_PT)
+
+
 def _set_core_properties(doc: Any, title: str) -> None:
     props = doc.core_properties
     props.title = title
@@ -1315,6 +1383,7 @@ def create_document(data: dict[str, Any], line_spacing_pt: float = DEFAULT_LINE_
             _add_attachments(doc, block["items"], line_spacing_pt)
         elif block_type == "signature":
             _add_signature(doc, block, line_spacing_pt)
+    _add_closing(doc, normalized["closing"])
     return doc
 
 
@@ -1398,6 +1467,9 @@ def build_docx(
         "table_count": len(doc.tables),
         "line_spacing_pt": line_spacing_pt,
         "font_note": font_note,
+        "pending_closing": [
+            label for key, label in CLOSING_FIELDS.items() if normalized["closing"][key] == "待明确"
+        ],
     }
 
 
@@ -1479,6 +1551,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"   标题：{summary['title']}")
     print(f"   段落：{summary['paragraph_count']}，表格：{summary['table_count']}")
     print(f"   正文固定行距：{summary['line_spacing_pt']:g} 磅")
+    if summary["pending_closing"]:
+        print(f"   文末待明确：{'、'.join(summary['pending_closing'])}")
     if summary.get("font_note"):
         print(f"   提示：{summary['font_note']}")
     print("   下一步：运行 validate_docx.py --docx <文件> --input <素材JSON> 校验。")

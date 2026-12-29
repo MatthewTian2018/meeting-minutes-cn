@@ -38,7 +38,14 @@
       {
         "type": "next_steps"
       }
-    ]
+    ],
+    "closing": {
+      "recorder": "小吴",
+      "reviewer": "周总",
+      "attendees": ["周总", "陈经理", "林经理", "小吴"],
+      "to": ["研发部", "客服部", "项目组"],
+      "cc": ["人力资源部", "总经理办公室"]
+    }
   },
   "review": {
     "meeting": {

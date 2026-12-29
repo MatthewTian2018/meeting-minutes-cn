@@ -16,7 +16,7 @@
 - `scripts/build_docx.py`
   - 常量：五款字体、页面尺寸/边距、固定行距与字号、角色到 Word 样式名映射等；
   - `normalize_document` / `load_input`：JSON 无重复键解析、字段白名单、块限制、编号防重复、附件/落款位置、占位符拒绝、NFC/空白规范化；
-  - `create_document`：创建 A4 节、样式、页脚、按块写内容；`_apply_paragraph_format` 统一施加对齐/首行缩进/固定行距/段距；`_add_split_runs` 处理正文括号注释；`_add_table` 按内容比例分列、写显式边框、跨页重复表头、单元格多段；`_add_attachments` 和 `_add_signature` 处理正文末尾；
+  - `create_document` 创建 A4 节、样式和页脚，按块写内容。`_apply_paragraph_format` 设置对齐、缩进、行距和段距。`split_comment_segments` 拆分正文括号注释。`_add_table` 设置列宽、边框和跨页表头。`_add_attachments` 和 `_add_signature` 处理附件和落款，最后由 `_add_closing` 写入文末五项。
   - `check_required_fonts`：调用共享的跨平台字体发现，可用时用 fontconfig 隔离缓存，否则扫描标准字体目录与 `--font-dir` 中的字体文件；检测不可用或缺失时阻断正式构建；
   - `build_docx`：输入校验、字体/行距/输出保护、临时文件生成后 `os.replace` 原子落位；
   - `main`：只把 `InputError` 映射为退出码 2、`BuildError` 映射为 4；提醒未确认返回 3。
@@ -49,7 +49,8 @@
 - 括号注释：正文中中文或 ASCII 括号按栈/正则配对拆 run，整体用楷体_GB2312 10.5，不加粗；括号外的仿宋三号 16。孤立未闭合括号按普通仿宋处理；标题内括号不拆分。校验器必须按相同规则重组 run，否则无法核对输入文本。
 - 表格列宽由 `_column_widths_twips(columns, rows)` 按内容显示宽度比例分配：每列取表头与所有数据行（按 `\n` 分行的各行）的最大显示宽度，权重 `min(36, max(7, 宽度))`，按权重占比分配版心 8731 twips，整数余数补给最后一列。表头 `w:tblHeader` 设置在行 trPr 上，每个数据行 `w:cantSplit`；`_set_table_borders` 在 `tblPr` 中按 schema 顺序写入六边 `tblBorders`（single、sz=4、space=0、auto），并保留 `Table Grid` 样式以提高查看器兼容性；表头水平居中并加粗；正文列按 `alignments`（缺省 left）。单元格内 `\n` 拆多段，每段清空缩进/固定行距（表格单倍）。空行/空段在输入时报错。
 - 页脚打开 `odd_and_even_pages_header_footer = True`，奇数页 footer 右对齐、右空一字；偶数页 even_page_footer 左对齐、左空一字；PAGE 域包含 `begin`、`instrText`（` PAGE \* Arabic \* MERGEFORMAT `）、`separate`、缓存结果 `1`、`end`，前后 em dash 空格。校验器检查方向、缩进字符、宋体四号、域结构完整。
-- 日期只接受 `YYYY年M月D日`（允许输入前导零，规范化时去零），校验真实日历日期与 1900—2999；签名最多一次且必须最后；附件最多一个块且其后只允许签名；没有附件/签名合法，但至少要有正文段和 h1。
+- 日期只接受 `YYYY年M月D日`（允许输入前导零，规范化时去零），校验真实日历日期与 1900—2999。附件和落款各至多一个，按此顺序置于 `body` 末尾，正文至少有一个普通段和一个 h1。
+- `closing` 独立于 `body`。旧稿尾部已有的记录、审核、参会、主送、抄送段落由 `_normalize_closing` 归入对应字段。五项使用 `MM Closing` 样式和 28 磅固定行距，首段段前 56 磅。校验器独立检查文末顺序和格式，有源文件时再比对每项内容。
 - 占位符集合在构建器常量中；扩展时同步测试和文档，避免把合法中文“待研究的事项”等误判（当前正则主要匹配括号标记和独立英文词，不匹配普通词语中的“待”）。
 - 输出默认不覆盖；临时文件与目标同目录以确保 `os.replace` 原子；写失败清理临时文件。写权限/磁盘错误由调用层呈现。
 - 示例 DOCX 是可重建产物，不靠手工 Word 编辑；修改构建器后应重新构建并复核 JSON 一致性和渲染。

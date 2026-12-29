@@ -213,6 +213,152 @@ def v2_doc() -> dict:
     }
 
 
+class ClosingTests(unittest.TestCase):
+    def test_v2_closing_follows_signature_and_has_reference_layout(self) -> None:
+        data = v2_doc()
+        data["minutes"]["body"].extend([
+            {"type": "attachments", "items": ["上线清单"]},
+            {"type": "signature", "issuer": "项目组", "date": "2027年1月6日"},
+        ])
+        data["minutes"]["closing"] = {
+            "cc": ["办公室", "财务部"],
+            "to": ["研发部", "项目组"],
+            "attendees": ["陈经理（研发部）", "小吴"],
+            "recorder": "小吴",
+            "reviewer": "周总",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            src = write_json(Path(td) / "input.json", data)
+            out = Path(td) / "minutes.docx"
+            b.build_docx(src, out, skip_font_check=True)
+            result = v.validate_docx(out, input_path=src)
+            self.assertTrue(result["ok"], result["errors"])
+            paragraphs = Document(out).paragraphs
+            self.assertEqual([p.text for p in paragraphs[-8:]], [
+                "附件：1.上线清单", "项目组", "2027年1月6日",
+                "记录：小吴", "审核：周总", "参会：陈经理（研发部）、小吴",
+                "主送：研发部、项目组", "抄送：办公室、财务部",
+            ])
+            for i, p in enumerate(paragraphs[-5:]):
+                self.assertEqual(p.style.name, "MM Closing")
+                self.assertEqual(p.runs[0].text, p.text[:3])
+                self.assertEqual([r.font.name for r in p.runs], ["黑体", "仿宋_GB2312"])
+                self.assertEqual([r.font.size.pt for r in p.runs], [16, 16])
+                self.assertEqual(p.paragraph_format.space_before.pt, 0 if i else 56)
+                self.assertEqual(p.paragraph_format.line_spacing.pt, 28)
+                self.assertEqual(p.paragraph_format.first_line_indent.pt, 32)
+                self.assertEqual(p.paragraph_format.keep_with_next, i < 4)
+                self.assertTrue(p.paragraph_format.keep_together)
+
+    def test_legacy_and_partial_inputs_keep_all_five_lines(self) -> None:
+        data = minimal_doc()
+        expected = ["记录：待明确", "审核：待明确", "参会：待明确", "主送：待明确", "抄送：待明确"]
+        self.assertEqual([p.text for p in b.create_document(data).paragraphs[-5:]], expected)
+        data["closing"] = {"attendees": ["甲", "乙"], "cc": "无"}
+        expected[2], expected[4] = "参会：甲、乙", "抄送：无"
+        normalized, errors = b.normalize_document(data)
+        self.assertEqual(errors, [])
+        self.assertEqual(b.normalize_document(normalized), (normalized, []))
+        self.assertEqual([p.text for p in b.create_document(normalized).paragraphs[-5:]], expected)
+
+    def test_existing_closing_paragraphs_are_not_duplicated(self) -> None:
+        data = minimal_doc()
+        data["body"].extend([
+            {"type": "paragraph", "text": "记录：小吴"},
+            {"type": "paragraph", "text": "主送：项目组"},
+        ])
+        text = [p.text for p in b.create_document(data).paragraphs]
+        self.assertEqual(text[-5:], [
+            "记录：小吴", "审核：待明确", "参会：待明确", "主送：项目组", "抄送：待明确",
+        ])
+        self.assertEqual(text.count("记录：小吴"), 1)
+        data["closing"] = {"recorder": "小陈"}
+        self.assertIn("重复", "\n".join(b.normalize_document(data)[1]))
+
+    def test_legacy_roster_before_attachments_and_signature_moves_to_the_end(self) -> None:
+        data = minimal_doc()
+        data["body"].extend([
+            {"type": "paragraph", "text": "参会：小吴、陈经理"},
+            {"type": "attachments", "items": ["项目清单"]},
+            {"type": "signature", "date": "2027年1月6日"},
+        ])
+        original = copy.deepcopy(data)
+        lines = [p.text for p in b.create_document(data).paragraphs]
+        self.assertEqual(data, original)
+        self.assertEqual(lines[-7:-5], ["附件：1.项目清单", "2027年1月6日"])
+        self.assertEqual(lines[-3], "参会：小吴、陈经理")
+        self.assertEqual(sum(line.startswith("参会：") for line in lines), 1)
+
+    def test_cli_reports_only_missing_closing_fields(self) -> None:
+        data = minimal_doc()
+        data["closing"] = {"recorder": "小吴", "cc": "无", "to": ["研发部"]}
+        with tempfile.TemporaryDirectory() as td:
+            src = write_json(Path(td) / "in.json", data)
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                code = b.main(["--input", str(src), "--output", str(Path(td) / "out.docx"),
+                               "--confirm", "--skip-font-check"])
+            self.assertEqual(code, 0)
+            self.assertIn("文末待明确：审核、参会\n", stdout.getvalue())
+
+    def test_invalid_closing_points_to_its_field(self) -> None:
+        for value, path in [
+            (None, ""), ({"wrong": "甲"}, "wrong"), ({"recorder": "记录：小吴"}, "recorder"),
+            ({"reviewer": "【待填写】"}, "reviewer"), ({"attendees": ["甲", ""]}, "attendees[1]"),
+            ({"to": []}, "to"), ({"cc": "甲\n乙"}, "cc"), ({"cc": 3}, "cc"),
+        ]:
+            with self.subTest(value=value):
+                data = v2_doc()
+                data["minutes"]["closing"] = value
+                normalized, errors = b.normalize_document(data)
+                self.assertIsNone(normalized)
+                self.assertIn("minutes.closing", "\n".join(errors))
+                self.assertIn(path, "\n".join(errors))
+
+    def test_validator_detects_missing_reordered_or_misformatted_lines_without_json(self) -> None:
+        def remove_first(doc):
+            p = doc.paragraphs[-5]._p
+            p.getparent().remove(p)
+
+        def switch_labels(doc):
+            doc.paragraphs[-1].runs[0].text = "主送："
+
+        def change_font(doc):
+            doc.paragraphs[-4].runs[0].font.name = b.FONT_SONG
+
+        def change_spacing(doc):
+            doc.paragraphs[-5].paragraph_format.space_before = Pt(0)
+
+        def split_roster(doc):
+            doc.paragraphs[-2].paragraph_format.keep_with_next = False
+
+        def append_text(doc):
+            doc.add_paragraph("其他内容", style=b.STYLE_NAMES["paragraph"])
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "minutes.docx"
+            for change in (remove_first, switch_labels, change_font, change_spacing, split_roster, append_text):
+                with self.subTest(change=change.__name__):
+                    doc = b.create_document(minimal_doc())
+                    change(doc)
+                    doc.save(out)
+                    result = v.validate_docx(out)
+                    self.assertFalse(result["ok"])
+                    self.assertIn("文末", "\n".join(result["errors"]))
+
+    def test_validator_compares_recipient_with_input(self) -> None:
+        data = v2_doc()
+        data["minutes"]["closing"] = {"to": ["项目组"]}
+        with tempfile.TemporaryDirectory() as td:
+            src = write_json(Path(td) / "input.json", data)
+            out = Path(td) / "minutes.docx"
+            doc = b.create_document(data)
+            doc.paragraphs[-2].runs[-1].text = "其他部门"
+            doc.save(out)
+            self.assertTrue(v.validate_docx(out)["ok"])
+            result = v.validate_docx(out, input_path=src)
+            self.assertIn("主送：项目组", "\n".join(result["errors"]))
+
+
 class V2InputTests(unittest.TestCase):
     def assertInvalid(self, data, fragment: str) -> None:
         normalized, errors = b.normalize_document(data)

@@ -23,6 +23,7 @@ try:
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml.ns import qn
+    from docx.shared import Pt
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 except ModuleNotFoundError as exc:  # pragma: no cover - dependency guard
@@ -35,6 +36,8 @@ from build_docx import (
     ALLOWED_ROLES,
     ATTACHMENT_FIRST_LINE_CHARS,
     BODY_SIZE_PT,
+    CLOSING_FIELDS,
+    CLOSING_LINE_PT,
     COMMENT_SIZE_PT,
     DEFAULT_LINE_SPACING_PT,
     FONT_FANGSONG,
@@ -649,6 +652,46 @@ def _validate_signature(
         _check_run_font(run, FONT_FANGSONG, BODY_SIZE_PT, False, f"{context} run", errors)
 
 
+def _validate_closing(actual: list[dict[str, Any]], errors: list[str]) -> None:
+    count = len(CLOSING_FIELDS)
+    if (
+        sum(item.get("role") == "closing" for item in actual) != count
+        or any(item.get("role") != "closing" for item in actual[-count:])
+    ):
+        errors.append("文末必须依次包含记录、审核、参会、主送、抄送五段，且只出现一次")
+        return
+    for i, (item, label) in enumerate(zip(actual[-count:], CLOSING_FIELDS.values())):
+        p = item["paragraph"]
+        context = f"文末“{label}”"
+        prefix = label + "："
+        if not p.text.startswith(prefix) or not p.text[len(prefix):].strip():
+            errors.append(f"{context}：应以“{prefix}”开头并填写内容")
+        if any(c in p.text for c in "\r\n\t"):
+            errors.append(f"{context}：请用单段文字，名单过长时让 Word 自动换行")
+        _check_text_placeholders(p.text, context, errors)
+        _check_alignment(p, "left", context, errors)
+        _check_first_line(p, 2, BODY_SIZE_PT, context, errors)
+        _check_exact_spacing(p, CLOSING_LINE_PT, context, errors)
+        before = 2 * CLOSING_LINE_PT if i == 0 else 0
+        fmt = p.paragraph_format
+        if (fmt.space_before or 0) != Pt(before) or fmt.space_after:
+            errors.append(f"{context}：段前应为 {before:g} 磅，段后应为 0 磅")
+        if not fmt.keep_together or (i < count - 1 and not fmt.keep_with_next):
+            errors.append(f"{context}：应设置段中不分页，前四项还需与下段同页")
+        # Editors can split either part into multiple runs without changing its font.
+        offset = 0
+        for run in p.runs:
+            if not run.text:
+                continue
+            font = FONT_HEITI if offset < len(prefix) else FONT_FANGSONG
+            if offset < len(prefix) < offset + len(run.text):
+                errors.append(f"{context}：标签与名单应分开设置字体")
+            _check_run_font(run, font, BODY_SIZE_PT, False, context, errors)
+            offset += len(run.text)
+        if offset != len(p.text):
+            errors.append(f"{context}：存在无法核对字体的文字")
+
+
 def _check_date_text(text: str, context: str, errors: list[str]) -> None:
     match = re.fullmatch(r"(\d{4})年(\d{1,2})月(\d{1,2})日", text.strip())
     if not match:
@@ -684,6 +727,8 @@ def _expected_items(data: dict[str, Any]) -> list[dict[str, Any]]:
                     "alignments": block.get("alignments", ["left"] * len(block["columns"])),
                 }
             )
+    for key, label in CLOSING_FIELDS.items():
+        expected.append({"kind": "paragraph", "role": "closing", "text": f"{label}：{data['closing'][key]}"})
     return expected
 
 
@@ -834,6 +879,7 @@ def validate_docx(
     attachment_blocks = 0
     signature_lines: list[str] = []
     signature_started = False
+    _validate_closing(actual, errors)
 
     # Resolve actual tables once so the generic checks and source comparison share results.
     expected_table_alignments: list[list[str]] = []
@@ -878,7 +924,7 @@ def validate_docx(
         paragraph = item.get("paragraph")
         context = f"段落[{index + 1}]（{role or '未知'}）"
 
-        if role == "invalid":
+        if role in {"invalid", "closing"}:
             continue
 
         if role == "title":
