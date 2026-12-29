@@ -1,7 +1,8 @@
 {
   "schema_version": 2,
   "minutes": {
-    "title": "关于客服系统新版本上线计划的会议纪要",
+    "title": "客服系统新版本上线计划调整会",
+    "meeting_date": "20270106",
     "body": [
       {
         "type": "paragraph",
@@ -9,7 +10,7 @@
       },
       {
         "type": "h1",
-        "text": "关于上线日期与质量保障"
+        "text": "上线日期与质量保障"
       },
       {
         "type": "paragraph",
@@ -21,7 +22,7 @@
       },
       {
         "type": "h1",
-        "text": "关于春节期间客服保障"
+        "text": "春节期间客服保障"
       },
       {
         "type": "paragraph",
@@ -29,7 +30,7 @@
       },
       {
         "type": "h1",
-        "text": "关于重点客户通知"
+        "text": "重点客户通知"
       },
       {
         "type": "paragraph",

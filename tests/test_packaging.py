@@ -21,7 +21,7 @@ sys.path.insert(0, str(SCRIPTS))
 import package as pkg  # noqa: E402
 
 NAME = "meeting-minutes-cn"
-EXPECTED_VERSION = "2.0.1"
+EXPECTED_VERSION = "2.0.2"
 IGNORED = shutil.ignore_patterns(
     "__pycache__",
     "*.pyc",

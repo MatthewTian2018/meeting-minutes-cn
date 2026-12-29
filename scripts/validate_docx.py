@@ -13,6 +13,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,7 @@ from build_docx import (
     FONT_KAI,
     FONT_SONG,
     FONT_TITLE,
+    FORBIDDEN_MINUTES_WORD,
     LEFT_MARGIN_MM,
     MARGIN_TOLERANCE_MM,
     MAX_LINE_SPACING_PT,
@@ -56,6 +58,7 @@ from build_docx import (
     STYLE_NAMES,
     TABLE_TEXT_SIZE_PT,
     TABLE_TITLE_SIZE_PT,
+    TITLE_ROLES,
     TITLE_SIZE_PT,
     TOP_MARGIN_MM,
     BOTTOM_MARGIN_MM,
@@ -193,7 +196,9 @@ def _check_run_font(
         errors.append(f"{context}：加粗应为 {expected_bold}，实际为 {bool(run.bold)}")
 
 
-def _check_text_placeholders(text: str, context: str, errors: list[str]) -> None:
+def _check_text_content(text: str, context: str, errors: list[str]) -> None:
+    if FORBIDDEN_MINUTES_WORD.search(text):
+        errors.append(f"{context}：会议纪要全文禁止使用“关于”")
     token = find_placeholder(text)
     if token:
         errors.append(f"{context}：存在未处理占位内容 {token!r}")
@@ -325,28 +330,57 @@ def _table_data(table_obj: Any) -> tuple[list[str], list[list[str]], list[str]]:
     return columns, body_rows, alignments
 
 
-def _validate_title(
-    paragraph: Any,
-    *,
-    expected_text: str | None,
-    line_spacing_pt: float,
-    context: str,
-    errors: list[str],
-) -> None:
-    text = paragraph.text
-    if not text.strip():
-        errors.append(f"{context}：标题不能为空")
+def _validate_title(actual: list[dict[str, Any]], line_spacing_pt: float, errors: list[str]) -> None:
+    """Verify the three native paragraphs even when the source JSON is unavailable."""
+    if (tuple(item.get("role") for item in actual[:3]) != TITLE_ROLES
+            or any(item.get("role") in TITLE_ROLES for item in actual[3:])):
+        errors.append("文档必须以会议名称、会议纪要、（yyyyMMdd）三行标题开头，且只出现一次")
         return
-    if expected_text is not None and text != expected_text:
-        errors.append(f"{context}：标题文字与输入不一致。实际 {text!r}，应为 {expected_text!r}")
-    _check_text_placeholders(text, context, errors)
-    _check_alignment(paragraph, "center", context, errors)
-    _check_first_line(paragraph, None, TITLE_SIZE_PT, context, errors)
-    _check_exact_spacing(paragraph, line_spacing_pt, context, errors)
-    if not paragraph.runs:
-        errors.append(f"{context}：缺少文本 run")
-    for run in paragraph.runs:
-        _check_run_font(run, FONT_TITLE, TITLE_SIZE_PT, False, f"{context} run", errors)
+
+    for index, item in enumerate(actual[:3]):
+        p = item["paragraph"]
+        text = p.text
+        context = f"标题第 {index + 1} 行"
+        if not text or text.strip() != text or len(text.splitlines()) != 1 or "\t" in text:
+            errors.append(f"{context}：只允许一行文字，请去掉换行、制表符或首尾空白")
+        if index == 0:
+            if len(text) < 2 or not text.endswith("会") or "会议纪要" in text or "*" in text:
+                errors.append(f"{context}：应为以“会”结尾的具体会议名称")
+            if sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text) > 38:
+                errors.append(f"{context}：会议名称应控制在 19 个全角字符以内")
+        elif index == 1:
+            if text != "会议纪要":
+                errors.append(f"{context}：必须为“会议纪要”")
+        else:
+            match = re.fullmatch(r"（([0-9]{4})([0-9]{2})([0-9]{2})）", text)
+            if not match:
+                errors.append(f"{context}：日期须使用全角括号和八位数字，如（20261226）")
+            else:
+                try:
+                    day = date(*map(int, match.groups()))
+                except ValueError:
+                    errors.append(f"{context}：不是有效的日历日期")
+                else:
+                    if not 1900 <= day.year <= 2999:
+                        errors.append(f"{context}：年份超出合理范围（1900—2999）")
+        _check_text_content(text, context, errors)
+        font, size = (FONT_KAI, BODY_SIZE_PT) if index == 2 else (FONT_TITLE, TITLE_SIZE_PT)
+        _check_alignment(p, "center", context, errors)
+        _check_first_line(p, None, size, context, errors)
+        _check_exact_spacing(p, line_spacing_pt, context, errors)
+        fmt = p.paragraph_format
+        if fmt.left_indent or fmt.right_indent or fmt.first_line_indent:
+            errors.append(f"{context}：三行均须无缩进居中")
+        if not fmt.keep_with_next or fmt.page_break_before:
+            errors.append(f"{context}：标题须连排且与下段同页")
+        after = round(line_spacing_pt * 20) if index == 2 else 0
+        if fmt.space_before or (fmt.space_after or Pt(0)).twips != after:
+            errors.append(f"{context}：只在日期行后留一个行距")
+        if not p.runs or "".join(r.text for r in p.runs) != text:
+            errors.append(f"{context}：缺少可核对的标题文字")
+        for run in p.runs:
+            if run.text:
+                _check_run_font(run, font, size, False, f"{context} run", errors)
 
 
 def _validate_heading(
@@ -366,7 +400,7 @@ def _validate_heading(
         errors.append(f"{context}：{role} 标题应以自动编号 {marker!r} 开头，实际为 {text!r}")
     elif not text[len(marker) :].strip():
         errors.append(f"{context}：自动编号后没有标题文字")
-    _check_text_placeholders(text, context, errors)
+    _check_text_content(text, context, errors)
     _check_alignment(paragraph, "left", context, errors)
     _check_first_line(paragraph, 2, BODY_SIZE_PT, context, errors)
     _check_exact_spacing(paragraph, line_spacing_pt, context, errors)
@@ -398,7 +432,7 @@ def _validate_body_paragraph(
     if not text.strip():
         errors.append(f"{context}：正文段落不能为空")
         return
-    _check_text_placeholders(text, context, errors)
+    _check_text_content(text, context, errors)
     _check_alignment(paragraph, "left", context, errors, allow_justify_for_body=True)
     _check_first_line(paragraph, 2, BODY_SIZE_PT, context, errors)
     _check_exact_spacing(paragraph, line_spacing_pt, context, errors)
@@ -459,7 +493,7 @@ def _validate_table_caption(
     if not text.strip():
         errors.append(f"{context}：表格标题不能为空")
         return
-    _check_text_placeholders(text, context, errors)
+    _check_text_content(text, context, errors)
     _check_alignment(paragraph, "center", context, errors)
     _check_first_line(paragraph, None, TABLE_TITLE_SIZE_PT, context, errors)
     _check_exact_spacing(paragraph, line_spacing_pt, context, errors)
@@ -561,7 +595,7 @@ def _validate_table(
             cell_text = "\n".join(p.text for p in cell.paragraphs).strip()
             if not cell_text:
                 errors.append(f"{cell_context}：单元格不能为空")
-            _check_text_placeholders(cell_text, cell_context, errors)
+            _check_text_content(cell_text, cell_context, errors)
             if not cell.paragraphs:
                 errors.append(f"{cell_context}：缺少段落")
                 continue
@@ -616,7 +650,7 @@ def _validate_attachment(
         errors.append(
             f"{context}：附件条目的自动编号/文字不符合预期（应以 {prefix!r} 开头且有名称），实际为 {text!r}"
         )
-    _check_text_placeholders(text, context, errors)
+    _check_text_content(text, context, errors)
     _check_alignment(paragraph, "left", context, errors)
     chars = (
         ATTACHMENT_FIRST_LINE_CHARS[0]
@@ -642,7 +676,7 @@ def _validate_signature(
     if not text:
         errors.append(f"{context}：落款文字不能为空")
         return
-    _check_text_placeholders(text, context, errors)
+    _check_text_content(text, context, errors)
     _check_alignment(paragraph, "center", context, errors)
     _check_first_line(paragraph, None, BODY_SIZE_PT, context, errors)
     _check_exact_spacing(paragraph, line_spacing_pt, context, errors)
@@ -668,7 +702,7 @@ def _validate_closing(actual: list[dict[str, Any]], errors: list[str]) -> None:
             errors.append(f"{context}：应以“{prefix}”开头并填写内容")
         if any(c in p.text for c in "\r\n\t"):
             errors.append(f"{context}：请用单段文字，名单过长时让 Word 自动换行")
-        _check_text_placeholders(p.text, context, errors)
+        _check_text_content(p.text, context, errors)
         _check_alignment(p, "left", context, errors)
         _check_first_line(p, 2, BODY_SIZE_PT, context, errors)
         _check_exact_spacing(p, CLOSING_LINE_PT, context, errors)
@@ -706,7 +740,9 @@ def _check_date_text(text: str, context: str, errors: list[str]) -> None:
 
 def _expected_items(data: dict[str, Any]) -> list[dict[str, Any]]:
     expected: list[dict[str, Any]] = [
-        {"kind": "paragraph", "role": "title", "text": data["title"]}
+        {"kind": "paragraph", "role": "title", "text": data["title"]},
+        {"kind": "paragraph", "role": "title_kind", "text": "会议纪要"},
+        {"kind": "paragraph", "role": "title_date", "text": f"（{data['meeting_date']}）"},
     ]
     for item in number_body_blocks(data["body"]):
         if item["kind"] == "paragraph":
@@ -879,6 +915,7 @@ def validate_docx(
     attachment_blocks = 0
     signature_lines: list[str] = []
     signature_started = False
+    _validate_title(actual, line_spacing_pt, errors)
     _validate_closing(actual, errors)
 
     # Resolve actual tables once so the generic checks and source comparison share results.
@@ -924,23 +961,7 @@ def validate_docx(
         paragraph = item.get("paragraph")
         context = f"段落[{index + 1}]（{role or '未知'}）"
 
-        if role in {"invalid", "closing"}:
-            continue
-
-        if role == "title":
-            if index != 0:
-                errors.append(f"{context}：标题必须位于文档最前，且只能出现一次")
-            _validate_title(
-                paragraph,
-                expected_text=data["title"] if data is not None else None,
-                line_spacing_pt=line_spacing_pt,
-                context=context,
-                errors=errors,
-            )
-            continue
-
-        if index == 0:
-            errors.append("文档第一个正文元素必须使用标题样式 MM Title")
+        if role in {"invalid", "closing"} or role in TITLE_ROLES:
             continue
 
         if role in {"h1", "h2", "h3", "h4", "h5"}:
@@ -1054,8 +1075,6 @@ def validate_docx(
 
         errors.append(f"{context}：无法识别的段落角色")
 
-    if actual and actual[0].get("role") != "title":
-        errors.append("文档必须以 MM Title 标题开头")
     if heading_totals[0] < 1:
         errors.append("正文至少需要一个一级标题（MM Heading 1）")
     if body_paragraph_count < 1:
@@ -1097,7 +1116,7 @@ def validate_docx(
 
     # Known content fallback: if no input was provided, ensure the visible document
     # has at least one non-empty element beyond the title.
-    if len(actual) < 2:
+    if len(actual) <= len(TITLE_ROLES):
         errors.append("文档除标题外没有正文内容")
 
     return {

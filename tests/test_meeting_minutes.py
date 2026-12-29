@@ -34,7 +34,8 @@ SAMPLE_JSON = ROOT / "examples" / "fictional-meeting.json"
 def minimal_doc() -> dict:
     return {
         "schema_version": 1,
-        "title": "测试会议纪要",
+        "title": "上线计划调整会",
+        "meeting_date": "20261224",
         "body": [
             {"type": "paragraph", "text": "会议听取了工作汇报（测试注释）。"},
             {"type": "h1", "text": "工作安排"},
@@ -195,7 +196,8 @@ def v2_doc() -> dict:
     return {
         "schema_version": 2,
         "minutes": {
-            "title": "测试会议纪要",
+            "title": "上线计划调整会",
+            "meeting_date": "20261224",
             "body": [
                 {"type": "paragraph", "text": "会议研究了上线安排。"},
                 {"type": "next_steps"},
@@ -211,6 +213,123 @@ def v2_doc() -> dict:
         },
         "gaps": [{"item": "发文单位全称", "impact": "未加落款", "suggest": "补充后重新生成"}],
     }
+
+
+class MinutesTitleTests(unittest.TestCase):
+    def test_three_centered_lines_use_meeting_day_not_signature(self) -> None:
+        data = minimal_doc()
+        data["meeting_date"] = "2027年1月6日"
+        data["body"].append({"type": "signature", "date": "2027年1月9日"})
+        doc = b.create_document(data)
+        self.assertEqual([p.text for p in doc.paragraphs[:3]],
+                         ["上线计划调整会", "会议纪要", "（20270106）"])
+        self.assertEqual(doc.paragraphs[-6].text, "2027年1月9日")
+        for i, p in enumerate(doc.paragraphs[:3]):
+            self.assertEqual(p.alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            self.assertFalse(p.paragraph_format.first_line_indent)
+            self.assertTrue(p.paragraph_format.keep_with_next)
+            self.assertEqual(p.paragraph_format.space_after.pt, 28.5 if i == 2 else 0)
+            self.assertEqual(p.runs[0].font.name, b.FONT_KAI if i == 2 else b.FONT_TITLE)
+            self.assertEqual(p.runs[0].font.size.pt, 16 if i == 2 else 22)
+
+    def test_v2_dates_and_review_scope(self) -> None:
+        data = json.loads((ROOT / "examples/fictional-meeting-v2.json").read_text(encoding="utf-8"))
+        data["minutes"].pop("meeting_date", None)
+        data["review"]["meeting"]["trigger"] = "关于上线计划的背景说明"
+        self.assertEqual(b.create_document(data).paragraphs[2].text, "（20270106）")
+        data["minutes"]["meeting_date"] = "2027-01-06"
+        self.assertEqual(b.normalize_document(data)[1], [])
+        data["minutes"]["meeting_date"] = "20270107"
+        self.assertIn("review.meeting.date", "\n".join(b.normalize_document(data)[1]))
+        partial = v2_doc()
+        del partial["minutes"]["meeting_date"]
+        self.assertIn("minutes.meeting_date", "\n".join(b.normalize_document(partial)[1]))
+
+    def test_missing_invalid_and_leap_dates(self) -> None:
+        data = minimal_doc()
+        data["body"].append({"type": "signature", "date": "2026年2月28日"})
+        del data["meeting_date"]
+        self.assertIn("meeting_date", "\n".join(b.normalize_document(data)[1]))
+        for bad in ("20260229", "2026年13月1日", "2027011", "2027-1-6", "（20270106）", 20270106, None):
+            with self.subTest(bad=bad):
+                data["meeting_date"] = bad
+                self.assertIn("meeting_date", "\n".join(b.normalize_document(data)[1]))
+        data["meeting_date"] = "20240229"
+        self.assertEqual(b.create_document(data).paragraphs[2].text, "（20240229）")
+
+    def test_title_is_just_the_meeting_name(self) -> None:
+        for invalid in ("会", "****会", "上线计划", "上线计划调整会会议纪要", "会议纪要交流会",
+                        "上线\n讨论会", "项" * 19 + "会"):
+            with self.subTest(title=invalid):
+                data = minimal_doc()
+                data["title"] = invalid
+                self.assertIn("title", "\n".join(b.normalize_document(data)[1]))
+
+    def test_forbidden_word_rejected_before_output_across_minutes(self) -> None:
+        cases = [
+            ("title", {"title": "关于工作安排的专题会"}),
+            ("body[0].text", {"body": [{"type": "paragraph", "text": "会议讨论关于项目的安排。"}]}),
+            ("body[0].text", {"body": [{"type": "h1", "text": "关 于上线"}]}),
+            ("body[0].rows[0][0]", {"body": [{"type": "table", "title": "清单",
+                "columns": ["事项"], "rows": [["关于部署"]]}]}),
+            ("body[0].items[0]", {"body": [{"type": "attachments", "items": ["关于部署的通知"]}]}),
+            ("body[0].issuer", {"body": [{"type": "signature", "issuer": "关于工作", "date": "2026年1月1日"}]}),
+            ("closing.cc", {"closing": {"cc": "关于部门"}}),
+        ]
+        for field, changes in cases:
+            with self.subTest(field=field):
+                data = minimal_doc()
+                if "body" in changes:
+                    changes["body"].extend(data["body"])
+                data.update(changes)
+                errors = b.normalize_document(data)[1]
+                self.assertTrue(any(field in e and "关于" in e for e in errors), errors)
+        data = v2_doc()
+        data["review"]["actions"][0]["task"] = "准备关于系统上线的通知"
+        with tempfile.TemporaryDirectory() as td:
+            src = write_json(Path(td) / "minutes.json", data)
+            dest = Path(td) / "out.docx"
+            with self.assertRaises(b.InputError) as ctx:
+                b.build_docx(src, dest, skip_font_check=True)
+            self.assertTrue(any("第 1 条行动项" in e and "关于" in e for e in ctx.exception.errors))
+            self.assertFalse(dest.exists())
+
+    def test_title_and_banned_text_checked_without_json(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "minutes.docx"
+            for index, text in ((0, "上线计划"), (1, "纪要"), (2, "(20261224)"),
+                                (2, "（20260229）"), (2, "（20261224）\n"), (3, "关于此事。")):
+                with self.subTest(index=index, text=text):
+                    doc = b.create_document(minimal_doc())
+                    doc.paragraphs[index].runs[0].text = text
+                    doc.save(out)
+                    result = v.validate_docx(out)
+                    self.assertFalse(result["ok"])
+                    self.assertIn("标题" if index < 3 else "关于", "\n".join(result["errors"]))
+            for i in range(3):
+                doc = b.create_document(minimal_doc())
+                doc.paragraphs[i].alignment = WD_ALIGN_PARAGRAPH.LEFT
+                doc.save(out)
+                self.assertFalse(v.validate_docx(out)["ok"])
+            doc = b.create_document(minimal_doc())
+            p = doc.paragraphs[1]._p
+            p.getparent().remove(p)
+            doc.save(out)
+            self.assertFalse(v.validate_docx(out)["ok"])
+
+    def test_title_date_matches_source_and_cells_are_checked_across_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "minutes.docx"
+            doc = b.create_document(json.loads(SAMPLE_JSON.read_text(encoding="utf-8")))
+            doc.paragraphs[2].runs[0].text = "（20261225）"
+            doc.save(out)
+            self.assertTrue(v.validate_docx(out)["ok"])
+            self.assertFalse(v.validate_docx(out, input_path=SAMPLE_JSON)["ok"])
+            cell = doc.tables[0].rows[1].cells[1].paragraphs[0]
+            cell.runs[0].text = "关"
+            cell.add_run("于事项")
+            doc.save(out)
+            self.assertIn("关于", "\n".join(v.validate_docx(out)["errors"]))
 
 
 class ClosingTests(unittest.TestCase):
@@ -389,7 +508,7 @@ class V2InputTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(doc["review"]["meeting"]["type"], "决策会")
         self.assertEqual(doc["gaps"][0]["item"], "发文单位全称")
-        self.assertEqual(doc["minutes"]["title"], "测试会议纪要")
+        self.assertEqual(doc["minutes"]["title"], "上线计划调整会")
 
         data["review"]["verdict"] = ""
         doc, errors = b.normalize_v2_document(data)

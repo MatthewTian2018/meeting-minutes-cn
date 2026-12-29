@@ -1,6 +1,6 @@
 # 结构化 JSON 规范
 
-> 本文第 1—9 节描述 v1 纪要结构。v2（纪要 + 复盘 + 待补充）见第 10 节，两版共用 `title`、`body`、`closing`。
+> 本文第 1—9 节描述 v1 纪要结构。v2（纪要 + 复盘 + 待补充）见第 10 节，两版共用 `title`、`meeting_date`、`body`、`closing`。
 
 `scripts/build_docx.py` 的输入是 UTF-8 编码的 JSON 对象。它与用户确认的纪要定稿逐字对应；构建器只做校验、去首尾空白、NFC Unicode 规范化、日期规范化、自动标题/附件编号和排版，不改写正文。
 
@@ -9,7 +9,8 @@
 ```json
 {
   "schema_version": 1,
-  "title": "关于某项工作的会议纪要",
+  "title": "示例工作推进会",
+  "meeting_date": "20261225",
   "body": [
     {
       "type": "paragraph",
@@ -39,9 +40,14 @@ v1 顶层字段如下。
 | 字段 | 必填 | 类型与限制 |
 | --- | --- | --- |
 | `schema_version` | 否 | 只能是整数 `1`；省略时默认为 1 |
-| `title` | 是 | 非空单行字符串；生成文档大标题；不要在文本中包含换行或未确认占位符 |
+| `title` | 是 | 会议名称，以“会”结尾，不超过 19 个全角字符；不写“会议纪要”、日期、星号或“关于” |
+| `meeting_date` | 是 | 会议召开日期，写 `20261225`，也接受 `2026年12月25日`、`2026-12-25`；必须是有效日期 |
 | `body` | 是 | 非空数组，最多 1000 个块；至少含一个 `paragraph` 和一个 `h1` |
 | `closing` | 兼容旧稿可省略 | 文末五项对象，见第 6.1 节。新稿应逐项填写 |
+
+构建器把标题排成三行居中：第一行会议名称、第二行“会议纪要”、第三行“（yyyyMMdd）”。前两行用二号方正小标宋简体，日期行用三号楷体_GB2312、全角括号，日期行后空一行接正文。`meeting_date` 只取会议召开当天，不用落款日期、发文日期或任务截止日。
+
+**纪要全文禁用“关于”。** `title`、各块 `text`、表格单元格、附件、落款、`closing` 以及由 `review.actions` 展开的下一步计划中出现“关于”（含中间夹空白或零宽字符）一律报错，报错会指出字段位置。请按原意改写，例如“关于A的讨论”改“A讨论”，“关于A，会议要求”改“就A，会议要求”。复盘字段不受此限，但会展开进纪要的 `review.actions` 也要遵守。
 
 编写时**不要**在 `title` 或 `h1`—`h5.text` 内写编号，不要在 `attachments.items` 内写“附件1.”类前缀，不要用空块模拟空行。每段内容都应该是已确认的正式文字。
 
@@ -223,7 +229,7 @@ output/
 ```json
 {
   "schema_version": 2,
-  "minutes": { "title": "关于……的会议纪要", "body": [ { "type": "paragraph", "text": "……" },
+  "minutes": { "title": "……会", "meeting_date": "20270106", "body": [ { "type": "paragraph", "text": "……" },
                { "type": "next_steps" } ],
                "closing": { "recorder": "小吴", "reviewer": "周总",
                  "attendees": ["周总", "陈经理", "林经理", "小吴"],
@@ -236,7 +242,7 @@ output/
 | 顶层字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `schema_version` | 是 | 整数 `2` |
-| `minutes` | 是 | 含 `title`、`body`、`closing`，规则同第 1—7 节，另增 `next_steps` 块 |
+| `minutes` | 是 | 含 `title`、`meeting_date`、`body`、`closing`，规则同第 1—7 节，另增 `next_steps` 块。省略 `meeting_date` 时取 `review.meeting.date`；两处都写时必须是同一天 |
 | `review` | 否 | 完整复盘（字段见 `analysis-guide.md`）；“只要纪要”模式可只写 `{"actions": [...]}`；不需要下一步计划时可省略 |
 | `gaps` | 否 | 待补充清单，每项恰有 `item`、`impact`、`suggest` 三个非空字符串；不进入纪要 |
 

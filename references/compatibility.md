@@ -2,7 +2,7 @@
 
 本文档说明 `meeting-minutes-cn` 的渠道包、安装方式、验证程度与已知边界。最后核对日期：**2026-12-28**。平台界面与提交规则会变化，以下官方链接和菜单名称以该日公开文档为准；最终操作请以平台最新页面为准。
 
-> [GitHub Release v2.0.1](https://github.com/MatthewTian2018/meeting-minutes-cn/releases/tag/v2.0.1) 提供 Claude、WorkBuddy 和 ChatGPT/Codex 三个含 Python 脚本的渠道包。已在 macOS 验证脚本、字体检测和示例输出。各平台的实际导入、审核与上架需单独确认。
+> [GitHub Release v2.0.2](https://github.com/MatthewTian2018/meeting-minutes-cn/releases/tag/v2.0.2) 提供 Claude、WorkBuddy 和 ChatGPT/Codex 三个含 Python 脚本的渠道包。已在 macOS 验证脚本、字体检测和示例输出。各平台的实际导入、审核与上架需单独确认。
 
 ## 一、发行包结构
 
@@ -47,7 +47,7 @@ python3 -m unittest discover -s tests -v
 - 将 `dist/core/meeting-minutes-cn/` 解压或复制到工作区的 `.dsh/skills/meeting-minutes-cn/`（本工作区已采用该位置）；当前会话中旧版 v1.0.0 已被识别为可用技能。
 - 升级时替换技能文件夹并在新会话中复测；不要删除或覆盖用户自己的会议材料和 `output/`。
 - 卸载时移除该技能文件夹并刷新技能目录。脚本没有常驻进程、系统服务或后台遥测。
-- 升级后请在新会话中确认已加载 v2.0.1，并检查示例纪要末尾的记录、审核、参会、主送和抄送五段。
+- 升级后请在新会话中确认已加载 v2.0.2，并检查示例纪要的三行标题和末尾的记录、审核、参会、主送、抄送五段。
 
 ### 2. WorkBuddy
 
@@ -74,9 +74,9 @@ python3 -m unittest discover -s tests -v
 
 | 能力 | macOS（本机） | Windows | Linux | Claude/WorkBuddy 托管端 |
 | --- | --- | --- | --- | --- |
-| 识别/触发技能 | DSH v1.0.0 已在会话中识别，v2.0.1 需刷新后复测 | 未实机验证 | 未实机验证 | 仅验证包结构 |
+| 识别/触发技能 | DSH v1.0.0 已在会话中识别，v2.0.2 需刷新后复测 | 未实机验证 | 未实机验证 | 仅验证包结构 |
 | 起草纪要、事实确认、JSON 输出 | 通过 | 文本流程不依赖操作系统 | 文本流程不依赖操作系统 | 只要模型可执行 SKILL 即可，不依赖本地字体 |
-| 生成 DOCX 与独立校验 | 127 项测试通过，含 v1/v2 示例构建、文末五项校验与复盘生成 | 自动化测试覆盖 pathlib、CRLF 检出后的打包一致性与 cp1252 控制台输出；未实机验证，运行结果以仓库 Actions 为准 | 自动化测试覆盖；未实机验证，运行结果以仓库 Actions 为准 | 取决于宿主 Python、`python-docx`、字体与本地执行能力 |
+| 生成 DOCX 与独立校验 | 134 项测试通过，含 v1/v2 示例构建、三行标题、“关于”禁用、文末五项校验与复盘生成 | 自动化测试覆盖 pathlib、CRLF 检出后的打包一致性与 cp1252 控制台输出；未实机验证，运行结果以仓库 Actions 为准 | 自动化测试覆盖；未实机验证，运行结果以仓库 Actions 为准 | 取决于宿主 Python、`python-docx`、字体与本地执行能力 |
 | 五款字体检测 | 已用 fontconfig 和直接扫描字体文件两条路径验证 | 已实现 Windows 字体目录扫描与单元测试用例；未实机验证 | 已实现 Linux/fontconfig 与目录扫描；未实机验证 | 需以目标环境 `doctor.py` 为准 |
 | Word/WPS 渲染验收 | Quick Look 仅首页；真实 Word 多页/奇偶页码目视未完成 | 未实机验证 | 未实机验证 | 多数无渲染器或规范字体 |
 | 平台上传/上架 | 不适用 | 未导入、未提交 | 未导入、未提交 | WorkBuddy/Claude/ChatGPT 均为候选包 |

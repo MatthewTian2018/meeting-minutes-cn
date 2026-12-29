@@ -44,7 +44,8 @@ def v2_document(review: dict | None = None) -> dict:
     return {
         "schema_version": 2,
         "minutes": {
-            "title": "关于上线计划调整的会议纪要",
+            "title": "上线计划调整会",
+            "meeting_date": "20261224",
             "body": [
                 {"type": "paragraph", "text": "会议研究了上线安排。"},
                 {"type": "next_steps"},

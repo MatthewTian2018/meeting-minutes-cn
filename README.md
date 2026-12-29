@@ -4,7 +4,7 @@
 
 - 仓库：<https://github.com/MatthewTian2018/meeting-minutes-cn>
 - 许可证：Apache License 2.0（见 [LICENSE](LICENSE)）
-- 当前版本为 [v2.0.1](https://github.com/MatthewTian2018/meeting-minutes-cn/releases/tag/v2.0.1)。下载渠道包前请查看[兼容性说明](references/compatibility.md)。
+- 当前版本为 [v2.0.2](https://github.com/MatthewTian2018/meeting-minutes-cn/releases/tag/v2.0.2)。下载渠道包前请查看[兼容性说明](references/compatibility.md)。
 - 适用范围：中文正式会议纪要；**不包含**逐字转写、红头文件/OA 流转、电子印章或扫描签名
 
 ## 核心特点
@@ -46,7 +46,7 @@ meeting-minutes-cn/
 ├── examples/
 │   ├── fictional-meeting.json        # 完全虚构的演示素材（v1）
 │   ├── fictional-meeting.docx        # 可重建的演示产物
-│   ├── fictional-meeting-preview.png # v1.0.0 首页 Quick Look 预览
+│   ├── fictional-meeting-preview.png # v2.0.2 首页 Quick Look 预览
 │   ├── fictional-transcript.txt      # 虚构逐字稿（v2 端到端示例）
 │   ├── fictional-transcript-cleaned.txt
 │   ├── fictional-notes.txt           # 虚构手写笔记识读稿
@@ -142,9 +142,9 @@ python3 scripts/package.py --output-dir dist    # 生成三端 ZIP、可检查�
 
 脚本会检查版本/许可证/作者一致性、核心文件是否齐全、图标尺寸、是否混入 `output/`、缓存或个人路径、ZIP 内目录层级与 CRC；ZIP 使用固定时间戳和权限，同一 Python/zlib 环境中重复构建可复现，不同运行库版本不承诺逐字节相同。产物包括：
 
-- `dist/claude/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.1-claude.zip`
-- `dist/workbuddy/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.1-workbuddy.zip`
-- `dist/chatgpt-plugin/` 与 `meeting-minutes-cn-2.0.1-codex-plugin.zip`
+- `dist/claude/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.2-claude.zip`
+- `dist/workbuddy/meeting-minutes-cn/` 与 `meeting-minutes-cn-2.0.2-workbuddy.zip`
+- `dist/chatgpt-plugin/` 与 `meeting-minutes-cn-2.0.2-codex-plugin.zip`
 - `dist/release-manifest.json`（三个 ZIP 的大小、文件数、SHA-256）
 
 脚本**不连接、不上传、不提交任何平台**。
@@ -168,7 +168,8 @@ Agent 会按 [SKILL.md](SKILL.md)：
 ## 版式规则摘要
 
 - A4，上下 37 mm、左右 28 mm、页脚距底 25 mm；普通段落固定行距 28.5 磅，表格单倍行距。
-- 标题：二号（22 pt）方正小标宋简体，居中。
+- 标题三行居中：会议名称（以“会”结尾）、“会议纪要”用二号（22 pt）方正小标宋简体，第三行“（yyyyMMdd）”为会议召开日期，用三号楷体_GB2312。
+- **纪要全文禁用“关于”**，标题、正文、表格、附件和文末五项出现即报错，需按原意改写。逐字稿和复盘不受限。
 - 一级 `一、`：三号（16 pt）黑体；二级 `（一）`：三号楷体_GB2312；三级 `1.`：三号仿宋_GB2312 加粗；四级 `（1）`、五级 `①`：三号仿宋_GB2312 不加粗。编号自动生成。
 - 正文：三号仿宋_GB2312，首行缩进 2 字符；正文中的全/半角括号注释自动改为楷体_GB2312 10.5 pt。
 - 表题：黑体 14 pt 居中；表头：仿宋_GB2312 12 pt 加粗居中、跨页重复；表格文字：仿宋_GB2312 12 pt，可按列设置左/中/右对齐，单元格支持多段。
@@ -204,12 +205,12 @@ Agent 会按 [SKILL.md](SKILL.md)：
 
 ## 当前验证记录
 
-- 本地 **127 项测试全部通过**，覆盖文末五项生成与校验、旧稿兼容、纪要与复盘示例、Windows 换行和 cp1252 控制台输出。
+- 本地 **134 项测试全部通过**，覆盖三行标题与召开日期、“关于”禁用、文末五项生成与校验、旧稿兼容、纪要与复盘示例、Windows 换行和 cp1252 控制台输出。
 - 在 macOS、Python 3.12 和 `python-docx==1.2.0` 环境下，`doctor.py` 检测结果为 C 级。
 - 字体：本机已安装五款规范字体；示例构建与结构/版式校验通过。
 - `package.py --check` 校验了 31 个核心文件。三个渠道 ZIP 均经过 CRC、元数据隔离和可重复构建测试。下载后可用 `release-manifest.json` 核对文件大小和 SHA-256。
 - CI：工作流覆盖 Ubuntu/macOS/Windows 与 Python 3.10/3.12 共六个组合，每次推送自动执行测试、元数据校验、候选包构建和产物上传，运行结果见仓库 Actions 页面。两个 macOS 组合使用 GitHub 官方 Intel 标签 `macos-26-intel`，避免公共 arm64 runner 容量不足导致任务未启动即被取消；Apple Silicon 由本机 macOS 验证补充。v1.1.0 推送验证中暴露的 Windows CRLF 检出与 cp1252 控制台输出兼容问题，已通过规范化输入/产物换行和命令行输出 UTF-8 守卫修复，并加入回归测试；自动化结果不等同于真实 Windows 字体或 Word/WPS 渲染验收。
-- 渲染：v1.0.0 的完全虚构示例仅做了 macOS Quick Look **首页**目视检查（见 `examples/fictional-meeting-preview.png`），它不显示真实分页页脚；此前的 Word 自动导出尝试超时，**真实 Word/WPS 多页、表格跨页、附件/落款与奇偶页页码验收仍未完成**。
+- 渲染：v2.0.2 的两份虚构示例做了 macOS Quick Look **首页**目视检查，确认三行标题居中（见 `examples/fictional-meeting-preview.png`），它不显示真实分页页脚；此前的 Word 自动导出尝试超时，**真实 Word/WPS 多页、表格跨页、附件/落款与奇偶页页码验收仍未完成**。
 - GitHub Release 提供下载。各平台的导入、审核和上架状态需分别确认，详见[兼容性说明](references/compatibility.md)。
 - 示例声明：“星海科技有限公司”等均为完全虚构，只作结构和流程演示。
 

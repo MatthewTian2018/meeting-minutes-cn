@@ -81,9 +81,13 @@ PAGE_NUMBER_SIZE_PT = 14.0
 
 PARAGRAPH_FIRST_LINE_CHARS = 2
 ATTACHMENT_FIRST_LINE_CHARS = (2, 5)  # first line: 附件：1.xxx; rest: 2.xxx
+TITLE_ROLES = ("title", "title_kind", "title_date")
+FORBIDDEN_MINUTES_WORD = re.compile(r"关[\s\u200b-\u200d\ufeff]*于")
 
 STYLE_NAMES = {
     "title": "MM Title",
+    "title_kind": "MM Title Kind",
+    "title_date": "MM Title Date",
     "h1": "MM Heading 1",
     "h2": "MM Heading 2",
     "h3": "MM Heading 3",
@@ -201,6 +205,8 @@ def _clean_single_line(
         errors.append(f"{path}：此处只允许单行文本；多个段落请拆成多个块")
     if any(ord(ch) < 32 for ch in text):
         errors.append(f"{path}：不能包含制表符或其他控制字符")
+    if FORBIDDEN_MINUTES_WORD.search(text):
+        errors.append(f"{path}：会议纪要全文禁止使用“关于”，请按原意改写")
     if check_placeholder:
         token = find_placeholder(text)
         if token:
@@ -224,10 +230,34 @@ def _clean_cell(
         errors.append(f"{path}：不能包含制表符或其他控制字符")
     if any(not line.strip() for line in text.split("\n")):
         errors.append(f"{path}：表格单元格内不能有空白行")
+    if FORBIDDEN_MINUTES_WORD.search(text):
+        errors.append(f"{path}：会议纪要全文禁止使用“关于”，请按原意改写")
     token = find_placeholder(text)
     if token:
         errors.append(f"{path}：存在未处理占位内容 {token!r}；请先与用户确认后再生成")
     return text
+
+
+def _meeting_date(value: Any, path: str, errors: list[str]) -> str:
+    """Normalize the meeting day independently of the optional signature date."""
+    text = value.strip() if isinstance(value, str) else ""
+    match = (
+        re.fullmatch(r"([0-9]{4})([0-9]{2})([0-9]{2})", text)
+        or re.fullmatch(r"([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日", text)
+        or re.fullmatch(r"([0-9]{4})-([0-9]{2})-([0-9]{2})", text)
+    )
+    if not match:
+        errors.append(f"{path}：请提供会议召开日期，如 20261226、2026年12月26日或 2026-12-26")
+        return ""
+    try:
+        day = date(*map(int, match.groups()))
+    except ValueError:
+        errors.append(f"{path}：会议召开日期不是有效的日历日期")
+        return ""
+    if not 1900 <= day.year <= 2999:
+        errors.append(f"{path}：年份超出合理范围（1900—2999）")
+        return ""
+    return day.strftime("%Y%m%d")
 
 
 def _validate_date(value: Any, path: str, errors: list[str]) -> str:
@@ -299,7 +329,7 @@ def normalize_v2_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
     if not isinstance(minutes, dict):
         errors.append("minutes：必须是包含 title 与 body 的对象")
         return None, errors
-    unknown_minutes = sorted(set(minutes) - {"title", "body", "closing"})
+    unknown_minutes = sorted(set(minutes) - {"title", "meeting_date", "body", "closing"})
     if unknown_minutes:
         errors.append(f"minutes：未知字段 {', '.join(unknown_minutes)}")
 
@@ -308,12 +338,18 @@ def normalize_v2_document(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
     if isinstance(body, list):
         body, origins = _expand_next_steps(body, raw_review, review, errors)
 
+    review_date = (review or {}).get("meeting", {}).get("date")
     normalized_minutes, minutes_errors = _normalize_v1({
         "schema_version": SCHEMA_VERSION,
         "title": minutes.get("title"),
+        "meeting_date": minutes.get("meeting_date", review_date),
         "body": body,
         "closing": minutes.get("closing", {}),
     })
+    if normalized_minutes and "meeting_date" in minutes and review_date is not None:
+        other_day = _meeting_date(review_date, "review.meeting.date", errors)
+        if other_day and normalized_minutes["meeting_date"] != other_day:
+            errors.append("minutes.meeting_date 与 review.meeting.date 不一致，请核实会议召开日期")
     errors.extend(f"minutes.{_relabel(error, origins)}" for error in minutes_errors)
     if errors or normalized_minutes is None:
         return None, errors
@@ -431,7 +467,7 @@ def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
     if not isinstance(data, dict):
         return None, ["输入数据顶层必须是 JSON 对象"]
 
-    allowed_top = {"schema_version", "title", "body", "closing"}
+    allowed_top = {"schema_version", "title", "meeting_date", "body", "closing"}
     unknown = sorted(set(data) - allowed_top)
     if unknown:
         errors.append(f"顶层存在未知字段：{', '.join(unknown)}")
@@ -440,6 +476,12 @@ def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
         errors.append(f"schema_version：仅支持整数 {SCHEMA_VERSION} 或 {SCHEMA_VERSION_V2}")
 
     title = _clean_single_line(data.get("title"), "title", errors)
+    if (len(title) < 2 or not title.endswith("会") or "会议纪要" in title
+            or "*" in title or len(title.splitlines()) != 1):
+        errors.append("title：只填写以“会”结尾的具体会议名称，不写“会议纪要”、日期或星号")
+    if _visual_width(title) > 38:
+        errors.append("title：会议名称需在一行内排完，请缩短至 19 个全角字符以内")
+    meeting_date = _meeting_date(data.get("meeting_date"), "meeting_date", errors)
     raw_body = data.get("body")
     blocks: list[dict[str, Any]] = []
     if not isinstance(raw_body, list) or not raw_body:
@@ -626,6 +668,7 @@ def _normalize_v1(data: Any) -> tuple[dict[str, Any] | None, list[str]]:
     normalized = {
         "schema_version": SCHEMA_VERSION,
         "title": title,
+        "meeting_date": meeting_date,
         "body": blocks,
         "closing": closing,
     }
@@ -883,10 +926,10 @@ def _role_format(role: str) -> dict[str, Any]:
         "first_line_chars": 2,
         "keep_with_next": False,
     }
-    if role == "title":
+    if role in TITLE_ROLES:
         return {
-            "font": FONT_TITLE,
-            "size": TITLE_SIZE_PT,
+            "font": FONT_KAI if role == "title_date" else FONT_TITLE,
+            "size": BODY_SIZE_PT if role == "title_date" else TITLE_SIZE_PT,
             "bold": False,
             "alignment": WD_ALIGN_PARAGRAPH.CENTER,
             "first_line_chars": None,
@@ -968,7 +1011,7 @@ def _setup_styles(doc: Any, line_spacing_pt: float) -> None:
         else:
             before = 0.0
             after = 0.0
-            if role == "title":
+            if role == "title_date":
                 after = line_spacing_pt
             elif role == "table_caption":
                 before = 6.0
@@ -1131,14 +1174,14 @@ def _new_paragraph(
     return paragraph
 
 
-def _add_title(doc: Any, title: str, line_spacing_pt: float) -> None:
-    p = _new_paragraph(
-        doc,
-        "title",
-        line_spacing_pt,
-        space_after_pt=line_spacing_pt,
-    )
-    _add_run(p, title, FONT_TITLE, TITLE_SIZE_PT)
+def _add_title(doc: Any, title: str, meeting_date: str, line_spacing_pt: float) -> None:
+    for role, text in zip(TITLE_ROLES, (title, "会议纪要", f"（{meeting_date}）")):
+        spec = _role_format(role)
+        p = _new_paragraph(
+            doc, role, line_spacing_pt,
+            space_after_pt=line_spacing_pt if role == "title_date" else 0,
+        )
+        _add_run(p, text, spec["font"], spec["size"])
 
 
 def _add_heading(doc: Any, text: str, role: str, line_spacing_pt: float) -> None:
@@ -1363,7 +1406,7 @@ def create_document(data: dict[str, Any], line_spacing_pt: float = DEFAULT_LINE_
     _configure_section(doc.sections[0])
     _configure_footers(doc)
     _set_core_properties(doc, normalized["title"])
-    _add_title(doc, normalized["title"], line_spacing_pt)
+    _add_title(doc, normalized["title"], normalized["meeting_date"], line_spacing_pt)
 
     counters = [0] * 5
     for block in normalized["body"]:
