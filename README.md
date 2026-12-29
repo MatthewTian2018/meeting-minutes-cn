@@ -12,12 +12,8 @@
 
 可用 [虚构逐字稿](skills/meeting-minutes-cn/examples/fictional-transcript.txt) 和 [虚构笔记](skills/meeting-minutes-cn/examples/fictional-notes.txt) 试用。示例 Word 文件可从 [v2.0.0 发布页](https://github.com/MatthewTian2018/meeting-minutes-cn/releases/tag/v2.0.0) 的 Claude 技能包获取。
 
-## 运行条件
+## 目录版与完整版的区别
 
-脚本在宿主提供的执行环境中运行。生成 Word 需要 Python 3.10 或以上及 python-docx 1.2.0。正式纪要还需方正小标宋简体、黑体、楷体_GB2312、仿宋_GB2312、宋体。插件不附带字体。执行环境不具备所需条件时，可先取得结构化 JSON 和摘要。手写笔记识读需要支持图像输入的模型。
+本目录版仅含技能说明、参考资料和虚构文本。由 Claude 根据资料整理和计算评分，文档创建取决于宿主能力。若无法生成 Word，则提供可复制的文稿。目录版不提供完整版的脚本清洗、字体检测、自动排版、确定性计分或逐项校验。请人工复核分数、事实和分页。
 
-## 隐私与许可
-
-插件脚本不主动联网或上传会议材料。使用前请确认宿主的数据处理政策适合该会议。发布前请人工复核内容和排版。详见 [隐私说明](PRIVACY.md)、[使用条款](TERMS.md) 和 [Apache-2.0 许可证](LICENSE)。
-
-[源码与问题反馈](https://github.com/MatthewTian2018/meeting-minutes-cn/issues)
+处理材料前请阅读 [隐私说明](PRIVACY.md)、[使用条款](TERMS.md) 和 [许可证](LICENSE)。
