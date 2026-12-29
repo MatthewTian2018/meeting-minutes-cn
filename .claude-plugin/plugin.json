@@ -1,6 +1,6 @@
 {
   "name": "meeting-minutes-cn",
-  "version": "2.0.0",
+  "version": "2.0.2",
   "description": "中文会议纪要、内部复盘、行动项与五维评分。无脚本目录版，Word 输出依赖宿主，不含自动字体检测、固定版式生成和逐项校验。",
   "author": {
     "name": "Matthew Tian",
