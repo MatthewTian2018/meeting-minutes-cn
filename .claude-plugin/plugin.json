@@ -1,0 +1,10 @@
+{
+  "name": "meeting-minutes-cn",
+  "version": "2.0.0",
+  "description": "将中文会议逐字稿和笔记整理成公文版式会议纪要与内部复盘，逐条列出行动项、责任人和时限。",
+  "author": {"name": "Matthew Tian", "url": "https://github.com/MatthewTian2018"},
+  "homepage": "https://github.com/MatthewTian2018/meeting-minutes-cn",
+  "repository": "https://github.com/MatthewTian2018/meeting-minutes-cn",
+  "license": "Apache-2.0",
+  "keywords": ["chinese", "meeting-minutes", "docx", "productivity"]
+}
